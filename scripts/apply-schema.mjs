@@ -45,6 +45,7 @@ await client.query(
 );
 await client.query("alter table public.usuarios add column if not exists title text not null default ''");
 await client.query("alter table public.usuarios add column if not exists phone text not null default ''");
+await client.query('alter table public.usuarios add column if not exists allowed_client_ids jsonb');
 
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',

@@ -24,6 +24,8 @@ export interface AdminUser {
   mustChangePassword?: boolean;
   title?: string;
   phone?: string;
+  /** Team only: client ids this user may see (null = all) */
+  allowedClientIds?: number[] | null;
   hasPassword?: boolean;
   createdAt?: string;
 }
@@ -103,6 +105,8 @@ export interface InterventionRecord {
   observations: string;
   authorizedBy?: string;
   photos?: InterventionPhoto[];
+  /** Number of photos (lists omit the image data to stay light). */
+  photoCount?: number;
   createdBy?: string;
   createdAt?: string;
 }
@@ -114,6 +118,8 @@ export interface CompanySettings {
   businessLine: string;
   representativeName: string;
   representativeTitle: string;
+  /** Responsible saved in the company settings (reports may override representativeName with the signed-in user). */
+  companyRepresentativeName?: string;
   phone: string;
   email: string;
   address: string;

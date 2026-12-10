@@ -403,6 +403,7 @@ export async function listUsers() {
       mustChangePassword: u.mustChangePassword,
       title: u.title,
       phone: u.phone,
+      allowedClientIds: u.allowedClientIds ?? null,
       hasPassword: Boolean(u.passwordHash),
       createdAt: u.createdAt,
     }));
@@ -418,6 +419,7 @@ export async function createAdminUser(params: {
   fullName: string;
   passwordHash?: string | null;
   role?: UserRole;
+  allowedClientIds?: number[] | null;
 }) {
   try {
     const normalizedUsername = params.username.trim().toLowerCase();
@@ -432,6 +434,7 @@ export async function createAdminUser(params: {
         role: params.role || 'admin',
         isActive: true,
         mustChangePassword: true,
+        allowedClientIds: params.allowedClientIds ?? null,
       })
       .returning();
     return {
@@ -464,6 +467,7 @@ export async function updateAdminUser(
     email?: string;
     title?: string;
     phone?: string;
+    allowedClientIds?: number[] | null;
   }
 ) {
   try {
@@ -476,6 +480,7 @@ export async function updateAdminUser(
     if (typeof patch.email === 'string') values.email = patch.email.trim().toLowerCase();
     if (typeof patch.title === 'string') values.title = patch.title.trim();
     if (typeof patch.phone === 'string') values.phone = patch.phone.trim();
+    if (patch.allowedClientIds !== undefined) values.allowedClientIds = patch.allowedClientIds;
     if (Object.keys(values).length === 0) return null;
     const [updated] = await db.update(usuarios).set(values).where(eq(usuarios.id, id)).returning();
     return updated || null;
@@ -917,6 +922,18 @@ async function attachPhotosToInterventions<T extends { id: number }>(rows: T[]) 
   }));
 }
 
+/** Light variant for lists: only the number of photos, not the image data. */
+async function attachPhotoCounts<T extends { id: number }>(rows: T[]) {
+  if (rows.length === 0) return rows.map((r) => ({ ...r, photos: [], photoCount: 0 }));
+  const counts = await db
+    .select({ interventionId: fotosIntervencion.interventionId, n: count() })
+    .from(fotosIntervencion)
+    .where(inArray(fotosIntervencion.interventionId, rows.map((r) => r.id)))
+    .groupBy(fotosIntervencion.interventionId);
+  const byInt = new Map(counts.map((c) => [c.interventionId, Number(c.n)]));
+  return rows.map((r) => ({ ...r, photos: [], photoCount: byInt.get(r.id) || 0 }));
+}
+
 export async function listInterventionsByEquipment(equipmentId: number) {
   try {
     const rows = await db
@@ -938,7 +955,7 @@ export async function listRecentInterventions() {
       .from(intervenciones)
       .orderBy(desc(intervenciones.interventionDate), desc(intervenciones.id))
       .limit(200);
-    return await attachPhotosToInterventions(rows);
+    return await attachPhotoCounts(rows);
   } catch (error) {
     console.error('Failed to list recent interventions:', error);
     throw new Error('Error al consultar las intervenciones.', { cause: error });
@@ -1325,4 +1342,21 @@ export async function getPublicEquipmentByQrToken(qrToken: string) {
     console.error('Failed to get public equipment by QR token:', error);
     throw new Error('Error al consultar la ficha digital del equipo.', { cause: error });
   }
+}
+
+/** Owning client of an equipment (null if the equipment does not exist). */
+export async function getEquipmentClientId(equipmentId: number): Promise<number | null> {
+  const rows = await db.select({ clientId: equipos.clientId }).from(equipos).where(eq(equipos.id, equipmentId)).limit(1);
+  return rows[0]?.clientId ?? null;
+}
+
+/** Owning client of an intervention's equipment (null if not found). */
+export async function getInterventionClientId(interventionId: number): Promise<number | null> {
+  const rows = await db
+    .select({ clientId: equipos.clientId })
+    .from(intervenciones)
+    .innerJoin(equipos, eq(intervenciones.equipmentId, equipos.id))
+    .where(eq(intervenciones.id, interventionId))
+    .limit(1);
+  return rows[0]?.clientId ?? null;
 }

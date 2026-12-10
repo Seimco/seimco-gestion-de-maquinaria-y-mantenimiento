@@ -1,8 +1,11 @@
-import { jsPDF } from 'jspdf';
+import { GState, jsPDF } from 'jspdf';
 import { showPdfPreview } from './pdfPreview.ts';
 import {
+  ClientRecord,
   CompanySettings,
   InterventionRecord,
+  MaintenancePlan,
+  computeMaintenanceHealth,
   OPERATIONAL_STATUS_META,
   OperationalStatus,
   WORK_TYPE_META,
@@ -50,7 +53,42 @@ async function loadImageAsJpegDataUrl(
   }
 }
 
-function drawSeimcoLogo(doc: jsPDF, x: number, y: number, companyName: string) {
+/** Large, faint SEIMCO emblem centred on the page (drawn before the page content, so it stays behind it). */
+function drawWatermark(doc: jsPDF, companyName: string) {
+  const pw = doc.internal.pageSize.getWidth();
+  const ph = doc.internal.pageSize.getHeight();
+  const w = 140;
+  const h = 44;
+  const x = (pw - w) / 2;
+  const y = (ph - h) / 2;
+  doc.saveGraphicsState();
+  doc.setGState(new GState({ opacity: 0.07 }));
+  doc.setFillColor(185, 28, 28);
+  doc.roundedRect(x, y, w, h, h / 2, h / 2, 'F');
+  doc.restoreGraphicsState();
+  doc.saveGraphicsState();
+  doc.setGState(new GState({ opacity: 0.12 }));
+  doc.setTextColor(185, 28, 28);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(54);
+  doc.text((companyName || 'SEIMCO').toUpperCase(), pw / 2, y + h / 2 + 7, { align: 'center' });
+  doc.restoreGraphicsState();
+  doc.setTextColor(24, 24, 27);
+}
+
+/** A4 report with the watermark on every page. */
+export function createReportDoc(companyName?: string | null): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const name = companyName || 'SEIMCO';
+  drawWatermark(doc, name);
+  (doc.internal as unknown as { events: { subscribe: (e: string, fn: () => void) => void } }).events.subscribe(
+    'addPage',
+    () => drawWatermark(doc, name)
+  );
+  return doc;
+}
+
+export function drawSeimcoLogo(doc: jsPDF, x: number, y: number, companyName: string) {
   // Corporate red rounded emblem matching SEIMCO visual identity
   doc.setFillColor(185, 28, 28);
   doc.roundedRect(x, y, 42, 13, 6.5, 6.5, 'F');
@@ -60,7 +98,7 @@ function drawSeimcoLogo(doc: jsPDF, x: number, y: number, companyName: string) {
   doc.text((companyName || 'SEIMCO').toUpperCase(), x + 21, y + 8.4, { align: 'center' });
 }
 
-function addPageFooters(doc: jsPDF, legalName: string, generatedAtStr: string, rightLabel?: string) {
+export function addPageFooters(doc: jsPDF, legalName: string, generatedAtStr: string, rightLabel?: string) {
   const pageCount = doc.getNumberOfPages();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -98,42 +136,14 @@ export interface EquipmentPdfPayload {
   company?: CompanySettings | null;
 }
 
-export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload): Promise<jsPDF> {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+type EquipmentIdentification = Omit<EquipmentPdfPayload, 'interventions' | 'company'>;
+
+/** Draws the identification block (photo + specs) and returns the next y. */
+async function drawEquipmentIdentification(doc: jsPDF, payload: EquipmentIdentification, startY: number): Promise<number> {
   const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
-  const legalName = payload.company?.legalName || 'SEIMCO ENGINEER GROUP SPA';
-  const companyName = payload.company?.companyName || 'SEIMCO';
-  const todayStr = formatDateDisplay(new Date().toISOString().slice(0, 10));
-
-  // Header
-  drawSeimcoLogo(doc, margin, 12, companyName);
-  doc.setTextColor(24, 24, 27);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('FICHA TÉCNICA E HISTORIAL DEL EQUIPO', pageWidth - margin, 17, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(82, 82, 91);
-  doc.text(legalName, pageWidth - margin, 22.5, { align: 'right' });
-  doc.text(`Generado el ${todayStr}`, pageWidth - margin, 27, { align: 'right' });
-
-  doc.setDrawColor(185, 28, 28);
-  doc.setLineWidth(0.8);
-  doc.line(margin, 30, pageWidth - margin, 30);
-
-  // Primera sección: Identificación del equipo
-  let y = 37;
-  doc.setFillColor(244, 244, 245);
-  doc.rect(margin, y, contentWidth, 7, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(24, 24, 27);
-  doc.text('1. IDENTIFICACIÓN DEL EQUIPO', margin + 2.5, y + 4.9);
-  y += 10;
-
+  const y = startY;
   const photo = await loadImageAsJpegDataUrl(payload.photoUrl);
   const photoBoxW = photo ? 58 : 0;
   const photoBoxH = photo ? 44 : 0;
@@ -177,17 +187,17 @@ export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload):
     specY += Math.max(5.2, wrapped.length * 4.2);
   }
 
-  y = Math.max(specY + 3, y + photoBoxH + 6);
+  return Math.max(specY + 3, y + photoBoxH + 6);
 
-  // Segunda sección: Historial técnico
-  doc.setFillColor(244, 244, 245);
-  doc.rect(margin, y, contentWidth, 7, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(24, 24, 27);
-  doc.text('2. HISTORIAL TÉCNICO DE INTERVENCIONES', margin + 2.5, y + 4.9);
-  y += 10;
+}
 
+/** Draws the interventions history table and returns the next y. */
+function drawInterventionsTable(doc: jsPDF, interventions: InterventionRecord[], startY: number): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  let y = startY;
   // Table columns matching 1.1: Fecha | Folio | Tipo de mantención | Detalle de trabajos | Horómetro
   const colWidths = [22, 26, 28, contentWidth - 22 - 26 - 28 - 22, 22];
   const headers = ['Fecha', 'Folio', 'Tipo', 'Detalle de trabajos realizados', 'Horómetro'];
@@ -208,18 +218,19 @@ export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload):
     return startY + 7.5;
   };
 
-  if (payload.interventions.length === 0) {
+  if (interventions.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
     doc.setTextColor(113, 113, 122);
     doc.text('No hay intervenciones registradas para este equipo.', margin, y + 5);
+    y += 9;
   } else {
     y = drawTableHeader(y);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
 
-    for (let idx = 0; idx < payload.interventions.length; idx++) {
-      const row = payload.interventions[idx];
+    for (let idx = 0; idx < interventions.length; idx++) {
+      const row = interventions[idx];
       const dateTxt = formatDateDisplay(row.interventionDate);
       const folioTxt = row.folioNumber || '—';
       const typeTxt = WORK_TYPE_META[row.workType]?.shortLabel || row.workType;
@@ -265,6 +276,57 @@ export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload):
     }
   }
 
+  return y;
+}
+
+export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload): Promise<jsPDF> {
+  const doc = createReportDoc(payload.company?.companyName);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  const legalName = payload.company?.legalName || 'SEIMCO ENGINEER GROUP SPA';
+  const companyName = payload.company?.companyName || 'SEIMCO';
+  const todayStr = formatDateDisplay(new Date().toISOString().slice(0, 10));
+
+  // Header
+  drawSeimcoLogo(doc, margin, 12, companyName);
+  doc.setTextColor(24, 24, 27);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('FICHA TÉCNICA E HISTORIAL DEL EQUIPO', pageWidth - margin, 17, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(82, 82, 91);
+  doc.text(legalName, pageWidth - margin, 22.5, { align: 'right' });
+  doc.text(`Generado el ${todayStr}`, pageWidth - margin, 27, { align: 'right' });
+
+  doc.setDrawColor(185, 28, 28);
+  doc.setLineWidth(0.8);
+  doc.line(margin, 30, pageWidth - margin, 30);
+
+  // Primera sección: Identificación del equipo
+  let y = 37;
+  doc.setFillColor(244, 244, 245);
+  doc.rect(margin, y, contentWidth, 7, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(24, 24, 27);
+  doc.text('1. IDENTIFICACIÓN DEL EQUIPO', margin + 2.5, y + 4.9);
+  y += 10;
+
+  y = await drawEquipmentIdentification(doc, payload, y);
+
+  // Segunda sección: Historial técnico
+  doc.setFillColor(244, 244, 245);
+  doc.rect(margin, y, contentWidth, 7, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(24, 24, 27);
+  doc.text('2. HISTORIAL TÉCNICO DE INTERVENCIONES', margin + 2.5, y + 4.9);
+  y += 10;
+
+  drawInterventionsTable(doc, payload.interventions, y);
+
   addPageFooters(doc, legalName, todayStr, `Activo ${payload.internalCode}`);
   return doc;
 }
@@ -294,7 +356,7 @@ export interface ServiceReportPdfPayload {
 
 export async function buildServiceReportPdfDoc(payload: ServiceReportPdfPayload): Promise<jsPDF> {
   const { intervention, equipment, company } = payload;
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = createReportDoc(payload.company?.companyName);
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
@@ -509,7 +571,13 @@ export async function buildServiceReportPdfDoc(payload: ServiceReportPdfPayload)
   }
 
   // D. Cierre y validación del informe
-  const engineerName = company?.representativeName?.trim() || 'Manuel Meneses Avello';
+  // The engineer is whoever registered the service, not whoever downloads the report.
+  // Generic creators (sample data, master account) fall back to the company's saved responsible.
+  const creator = intervention.createdBy?.trim() || '';
+  const genericCreator = !creator || /^(seimco servicio t[eé]cnico|administrador( maestro)?)$/i.test(creator);
+  const engineerName = genericCreator
+    ? (company?.companyRepresentativeName ?? company?.representativeName)?.trim() || 'Responsable técnico'
+    : creator;
   const authorizedText = intervention.authorizedBy?.trim() || '—';
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -545,6 +613,217 @@ export async function downloadServiceReportPdf(payload: ServiceReportPdfPayload)
   showPdfPreview({
     title: `Informe de servicio · Folio ${payload.intervention.folioNumber}`,
     filename: `Informe-Servicio-${payload.intervention.folioNumber}-${payload.equipment.internalCode}.pdf`,
+    doc,
+  });
+}
+
+export interface ClientReportEquipment extends EquipmentIdentification {
+  maintenance: MaintenancePlan | null;
+  interventions: InterventionRecord[];
+}
+
+export interface ClientReportPdfPayload {
+  client: ClientRecord;
+  equipment: ClientReportEquipment[];
+  company?: CompanySettings | null;
+}
+
+/** Full client report: client data, fleet summary and one section per selected equipment. */
+export async function buildClientReportPdfDoc(payload: ClientReportPdfPayload): Promise<jsPDF> {
+  const doc = createReportDoc(payload.company?.companyName);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  const legalName = payload.company?.legalName || 'SEIMCO ENGINEER GROUP SPA';
+  const companyName = payload.company?.companyName || 'SEIMCO';
+  const todayStr = formatDateDisplay(new Date().toISOString().slice(0, 10));
+  const { client } = payload;
+
+  const sectionBar = (title: string, y: number) => {
+    doc.setFillColor(244, 244, 245);
+    doc.rect(margin, y, contentWidth, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(24, 24, 27);
+    doc.text(title, margin + 2.5, y + 4.9);
+    return y + 10;
+  };
+  const ensureSpace = (y: number, needed: number) => {
+    if (y + needed > pageHeight - 22) {
+      doc.addPage();
+      return 16;
+    }
+    return y;
+  };
+
+  // Header
+  drawSeimcoLogo(doc, margin, 12, companyName);
+  doc.setTextColor(24, 24, 27);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('INFORME TÉCNICO DE EQUIPOS', pageWidth - margin, 17, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(82, 82, 91);
+  doc.text(legalName, pageWidth - margin, 22.5, { align: 'right' });
+  doc.text(`Generado el ${todayStr}`, pageWidth - margin, 27, { align: 'right' });
+  doc.setDrawColor(185, 28, 28);
+  doc.setLineWidth(0.8);
+  doc.line(margin, 30, pageWidth - margin, 30);
+
+  // 1. Client
+  let y = sectionBar('1. DATOS DEL CLIENTE', 37) + 3;
+  const clientRows: Array<[string, string]> = [
+    ['Cliente:', client.name],
+    ['RUT:', client.taxId || '—'],
+    ['Contacto:', client.contactName || '—'],
+    ['Correo:', client.contactEmail || '—'],
+    ['Teléfono:', client.contactPhone || '—'],
+    ['Dirección:', client.address || '—'],
+  ];
+  doc.setFontSize(8.5);
+  for (const [label, val] of clientRows) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(82, 82, 91);
+    doc.text(label, margin, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(24, 24, 27);
+    const wrapped = doc.splitTextToSize(val, contentWidth - 30);
+    doc.text(wrapped, margin + 28, y);
+    y += Math.max(5.2, wrapped.length * 4.2);
+  }
+  y += 3;
+
+  // 2. Summary table
+  y = sectionBar(`2. RESUMEN DE EQUIPOS (${payload.equipment.length})`, y);
+  const cols = [24, contentWidth - 24 - 24 - 34 - 34 - 16, 24, 34, 34, 16];
+  const heads = ['Código', 'Equipo', 'Horómetro', 'Estado', 'Mantención', 'Interv.'];
+  const drawHead = (startY: number) => {
+    doc.setFillColor(24, 24, 27);
+    doc.rect(margin, startY, contentWidth, 7.5, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    let x = margin;
+    heads.forEach((h, idx) => {
+      doc.text(h, x + 2, startY + 5);
+      x += cols[idx];
+    });
+    return startY + 7.5;
+  };
+  y = drawHead(y);
+  payload.equipment.forEach((eq, idx) => {
+    const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+    const cells = [
+      eq.internalCode,
+      `${eq.name} · ${eq.brand} ${eq.model}`.trim(),
+      `${formatHourMeter(eq.currentHourMeter)} h`,
+      OPERATIONAL_STATUS_META[eq.operationalStatus]?.shortLabel || eq.operationalStatus,
+      eq.maintenance ? health.label : 'Sin pauta',
+      String(eq.interventions.length),
+    ];
+    doc.setFontSize(8);
+    const wrapped = cells.map((c, ci) => doc.splitTextToSize(c || '—', cols[ci] - 4) as string[]);
+    const h = Math.max(7.5, Math.max(...wrapped.map((w) => w.length)) * 4 + 3);
+    if (y + h > pageHeight - 22) {
+      doc.addPage();
+      y = drawHead(16);
+    }
+    if (idx % 2 === 1) {
+      doc.setFillColor(250, 250, 250);
+      doc.rect(margin, y, contentWidth, h, 'F');
+    }
+    doc.setDrawColor(212, 212, 216);
+    doc.setLineWidth(0.2);
+    let x = margin;
+    wrapped.forEach((w, ci) => {
+      doc.rect(x, y, cols[ci], h);
+      doc.setFont('helvetica', ci === 0 ? 'bold' : 'normal');
+      doc.setTextColor(ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 185 : 24, ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 28 : 24, ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 28 : 27);
+      doc.text(w, x + 2, y + 4.8);
+      x += cols[ci];
+    });
+    y += h;
+  });
+  y += 6;
+
+  // Responsible technician
+  const rep = payload.company;
+  if (rep?.representativeName) {
+    y = ensureSpace(y, 24);
+    y = sectionBar('RESPONSABLE TÉCNICO', y) + 3;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(24, 24, 27);
+    doc.text(rep.representativeName, margin, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(82, 82, 91);
+    const extra = [rep.representativeTitle, rep.phone, rep.email].filter(Boolean).join(' · ');
+    if (extra) doc.text(extra, margin, y + 5);
+  }
+
+  // One section per equipment
+  for (let i = 0; i < payload.equipment.length; i++) {
+    const eq = payload.equipment[i];
+    doc.addPage();
+    let ey = 16;
+    doc.setFillColor(185, 28, 28);
+    doc.rect(margin, ey, contentWidth, 9, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(`EQUIPO ${i + 1} DE ${payload.equipment.length} · ${eq.internalCode}`, margin + 3, ey + 6.2);
+    ey += 14;
+
+    ey = sectionBar('IDENTIFICACIÓN DEL EQUIPO', ey);
+    ey = await drawEquipmentIdentification(doc, { ...eq, clientName: client.name }, ey);
+
+    ey = ensureSpace(ey, 30);
+    ey = sectionBar('PLAN DE MANTENCIÓN PREVENTIVA', ey) + 3;
+    doc.setFontSize(8.5);
+    if (!eq.maintenance) {
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(113, 113, 122);
+      doc.text('Sin pauta de mantención asignada.', margin, ey);
+      ey += 8;
+    } else {
+      const m = eq.maintenance;
+      const health = computeMaintenanceHealth(eq.currentHourMeter, m);
+      const mRows: Array<[string, string]> = [
+        ['Última mantención:', `${formatDateDisplay(m.lastMaintenanceDate)} · ${formatHourMeter(m.lastMaintenanceHours)} h`],
+        ['Intervalo:', `Cada ${formatHourMeter(m.intervalHours)} h`],
+        ['Próxima mantención:', `${formatHourMeter(m.nextMaintenanceHours)} h${m.estimatedNextDate ? ` (estimada ${formatDateDisplay(m.estimatedNextDate)})` : ''}`],
+        ['Estado:', health.label],
+      ];
+      for (const [label, val] of mRows) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(82, 82, 91);
+        doc.text(label, margin, ey);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(24, 24, 27);
+        doc.text(val, margin + 35, ey);
+        ey += 5.2;
+      }
+      ey += 3;
+    }
+
+    ey = ensureSpace(ey, 20);
+    ey = sectionBar(`HISTORIAL DE INTERVENCIONES (${eq.interventions.length})`, ey);
+    drawInterventionsTable(doc, eq.interventions, ey);
+  }
+
+  addPageFooters(doc, legalName, todayStr, client.name);
+  return doc;
+}
+
+export async function downloadClientReportPdf(payload: ClientReportPdfPayload): Promise<void> {
+  const doc = await buildClientReportPdfDoc(payload);
+  const safe = payload.client.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+  showPdfPreview({
+    title: `Informe del cliente ${payload.client.name}`,
+    filename: `Informe-${safe || 'cliente'}.pdf`,
     doc,
   });
 }

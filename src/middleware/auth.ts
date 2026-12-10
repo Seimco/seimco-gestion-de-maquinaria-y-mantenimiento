@@ -12,6 +12,8 @@ export interface AuthUser {
   mustChangePassword?: boolean;
   title?: string;
   phone?: string;
+  /** Team users restricted to some clients; null/undefined = all clients */
+  allowedClientIds?: number[] | null;
 }
 
 export const STAFF_ROLES = ['admin', 'manager', 'team'];
@@ -73,6 +75,7 @@ export const requireAdminAuth = async (
         mustChangePassword: dbUser.mustChangePassword,
         title: dbUser.title,
         phone: dbUser.phone,
+        allowedClientIds: dbUser.role === 'team' && Array.isArray(dbUser.allowedClientIds) ? dbUser.allowedClientIds : null,
       };
       if (dbUser.mustChangePassword && !MUST_CHANGE_ALLOWED.has(req.path)) {
         return res.status(403).json({
@@ -95,3 +98,15 @@ export const requireAdminRole = (req: AuthRequest, res: Response, next: NextFunc
   }
   return next();
 };
+
+/** Client ids the user may access, or null when unrestricted. */
+export function clientScope(req: AuthRequest): Set<number> | null {
+  const ids = req.adminUser?.allowedClientIds;
+  return req.adminUser?.role === 'team' && Array.isArray(ids) ? new Set(ids) : null;
+}
+
+/** True when the client is visible to the user (unknown clients are treated as hidden for restricted users). */
+export function canSeeClient(req: AuthRequest, clientId: number | null | undefined): boolean {
+  const scope = clientScope(req);
+  return scope === null || (clientId != null && scope.has(clientId));
+}

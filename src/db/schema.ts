@@ -3,6 +3,7 @@ import {
   boolean,
   doublePrecision,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
@@ -22,6 +23,8 @@ export const usuarios = pgTable('usuarios', {
   phone: text('phone').notNull().default(''),
   isActive: boolean('is_active').notNull().default(true),
   mustChangePassword: boolean('must_change_password').notNull().default(false),
+  // Team only: client ids this user may see. null = all clients
+  allowedClientIds: jsonb('allowed_client_ids').$type<number[] | null>(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Camera, ClipboardPlus, FileDown, QrCode, Wrench, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { downloadEquipmentHistoryPdf, downloadServiceReportPdf } from '../lib/pdfGenerator.ts';
 import {
   CompanySettings,
   EquipmentFull,
@@ -58,6 +57,7 @@ export function EquipmentDetailDrawer({
   async function handleExportHistory() {
     setExportingHistory(true);
     try {
+      const { downloadEquipmentHistoryPdf } = await import('../lib/pdfGenerator.ts');
       await downloadEquipmentHistoryPdf({
         internalCode: equipment.internalCode,
         name: equipment.name,
@@ -109,7 +109,7 @@ export function EquipmentDetailDrawer({
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="w-full sm:w-64 h-52 sm:h-48 shrink-0 bg-zinc-100 border border-zinc-200 rounded-lg overflow-hidden flex items-center justify-center">
                 {equipment.photoUrl ? (
-                  <img
+                  <img loading="lazy" decoding="async"
                     src={equipment.photoUrl}
                     alt={equipment.name}
                     referrerPolicy="no-referrer"
@@ -238,11 +238,11 @@ export function EquipmentDetailDrawer({
               <button
                 type="button"
                 onClick={handleExportHistory}
-                disabled={exportingHistory}
+                disabled={exportingHistory || loading}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <FileDown className="w-3.5 h-3.5" />
-                {exportingHistory ? 'Generando...' : 'DESCARGAR HISTORIAL DEL EQUIPO (PDF)'}
+                {exportingHistory ? 'Generando...' : loading ? 'Cargando historial...' : 'DESCARGAR HISTORIAL DEL EQUIPO (PDF)'}
               </button>
             </div>
 
@@ -289,8 +289,9 @@ export function EquipmentDetailDrawer({
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              downloadServiceReportPdf({
+                            onClick={async () => {
+                              const { downloadServiceReportPdf } = await import('../lib/pdfGenerator.ts');
+                              await downloadServiceReportPdf({
                                 intervention: item,
                                 equipment: {
                                   internalCode: equipment.internalCode,
@@ -302,8 +303,8 @@ export function EquipmentDetailDrawer({
                                   serialNumber: equipment.serialNumber,
                                 },
                                 company,
-                              })
-                            }
+                              });
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-zinc-300 text-zinc-800 rounded hover:bg-zinc-100 whitespace-nowrap"
                             title="Generar Informe de Servicio PDF"
                           >
@@ -322,7 +323,7 @@ export function EquipmentDetailDrawer({
                               key={ph.id || i}
                               className="w-20 h-16 rounded border border-zinc-200 overflow-hidden bg-zinc-100"
                             >
-                              <img
+                              <img loading="lazy" decoding="async"
                                 src={ph.imageData}
                                 alt={ph.caption || `Foto ${i + 1}`}
                                 className="w-full h-full object-cover"

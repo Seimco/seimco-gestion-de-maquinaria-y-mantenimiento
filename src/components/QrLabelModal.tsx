@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { jsPDF } from 'jspdf';
 import { Check, Copy, Download, ExternalLink, FileText, X } from 'lucide-react';
 import { CompanySettings, EquipmentFull } from '../types.ts';
 
@@ -165,6 +164,7 @@ export function QrLabelModal({
       setDownloading('pdf');
       const canvas = await renderLabelCanvas();
       const imgData = canvas.toDataURL('image/png');
+      const { jsPDF } = await import('jspdf');
       const pdf = new jsPDF({
         orientation: 'landscape',
         unit: 'mm',

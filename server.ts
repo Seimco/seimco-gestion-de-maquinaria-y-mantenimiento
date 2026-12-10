@@ -19,6 +19,8 @@ import {
   getCompanySettings,
   getPublicEquipmentByQrToken,
   getUserByEmail,
+  getEquipmentClientId,
+  getInterventionClientId,
   getUserById,
   getUserByUsername,
   listClients,
@@ -35,7 +37,23 @@ import {
   updateMaintenancePlan,
 } from './src/db/repository.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
-import { AuthRequest, requireAdminAuth, requireAdminRole, STAFF_ROLES } from './src/middleware/auth.ts';
+import {
+  AuthRequest,
+  canSeeClient,
+  clientScope,
+  requireAdminAuth,
+  requireAdminRole,
+  STAFF_ROLES,
+} from './src/middleware/auth.ts';
+
+const OUT_OF_SCOPE = 'No tiene acceso a este cliente.';
+/** 403 unless the equipment's client is within the user's client scope. */
+async function denyEquipmentOutOfScope(req: AuthRequest, res: express.Response, equipmentId: number) {
+  if (clientScope(req) === null) return false;
+  if (canSeeClient(req, await getEquipmentClientId(equipmentId))) return false;
+  res.status(403).json({ error: OUT_OF_SCOPE });
+  return true;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -198,6 +216,7 @@ app.post('/api/auth/login', async (req, res) => {
         mustChangePassword: user.mustChangePassword,
         title: user.title,
         phone: user.phone,
+        allowedClientIds: user.role === 'team' && Array.isArray(user.allowedClientIds) ? user.allowedClientIds : null,
       },
     });
   } catch (error: any) {
@@ -210,7 +229,7 @@ app.get('/api/auth/me', requireAdminAuth, (req: AuthRequest, res) => {
 });
 
 // ---------- Protected Admin Dashboard & Master Data ----------
-app.get('/api/admin/dashboard', requireAdminAuth, async (_req, res) => {
+app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const [equipmentList, clientsList, recentInterventions, companySettings] = await Promise.all([
       getAllEquipmentFull(),
@@ -218,10 +237,13 @@ app.get('/api/admin/dashboard', requireAdminAuth, async (_req, res) => {
       listRecentInterventions(),
       getCompanySettings(),
     ]);
+    const scope = clientScope(req);
+    const visibleEquipment = scope ? equipmentList.filter((e) => scope.has(e.clientId)) : equipmentList;
+    const visibleIds = new Set(visibleEquipment.map((e) => e.id));
     return res.json({
-      equipment: equipmentList,
-      clients: clientsList,
-      interventions: recentInterventions,
+      equipment: visibleEquipment,
+      clients: scope ? clientsList.filter((c) => scope.has(c.id)) : clientsList,
+      interventions: scope ? recentInterventions.filter((i) => visibleIds.has(i.equipmentId)) : recentInterventions,
       company: companySettings,
     });
   } catch (error: any) {
@@ -230,17 +252,21 @@ app.get('/api/admin/dashboard', requireAdminAuth, async (_req, res) => {
 });
 
 // Clients CRUD
-app.get('/api/admin/clients', requireAdminAuth, async (_req, res) => {
+app.get('/api/admin/clients', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const rows = await listClients();
-    return res.json(rows);
+    const scope = clientScope(req);
+    return res.json(scope ? rows.filter((c) => scope.has(c.id)) : rows);
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al listar clientes.' });
   }
 });
 
-app.post('/api/admin/clients', requireAdminAuth, async (req, res) => {
+app.post('/api/admin/clients', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
+    if (clientScope(req) !== null) {
+      return res.status(403).json({ error: 'Su perfil solo puede trabajar con los clientes asignados.' });
+    }
     const { name, taxId, contactName, contactEmail, contactPhone, address, notes } = req.body || {};
     if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ error: 'El nombre de la empresa cliente es obligatorio.' });
@@ -252,11 +278,14 @@ app.post('/api/admin/clients', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.put('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
+app.put('/api/admin/clients/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de cliente inválido.' });
+    }
+    if (!canSeeClient(req, id)) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
     }
     const { name, taxId, contactName, contactEmail, contactPhone, address, notes } = req.body || {};
     if (typeof name !== 'string' || !name.trim()) {
@@ -272,11 +301,14 @@ app.put('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.delete('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
+app.delete('/api/admin/clients/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de cliente inválido.' });
+    }
+    if (!canSeeClient(req, id) || clientScope(req) !== null) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
     }
     const result = await deleteClient(id);
     if (!result.deleted) {
@@ -294,18 +326,22 @@ app.delete('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
 });
 
 // Equipment CRUD
-app.get('/api/admin/equipment', requireAdminAuth, async (_req, res) => {
+app.get('/api/admin/equipment', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const rows = await getAllEquipmentFull();
-    return res.json(rows);
+    const scope = clientScope(req);
+    return res.json(scope ? rows.filter((e) => scope.has(e.clientId)) : rows);
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al listar equipos.' });
   }
 });
 
-app.post('/api/admin/equipment', requireAdminAuth, async (req, res) => {
+app.post('/api/admin/equipment', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const body = req.body || {};
+    if (!canSeeClient(req, Number(body.clientId))) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
+    }
     if (
       !body.clientId ||
       typeof body.internalCode !== 'string' ||
@@ -349,13 +385,17 @@ app.post('/api/admin/equipment', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.put('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
+app.put('/api/admin/equipment/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de equipo inválido.' });
     }
     const body = req.body || {};
+    if (await denyEquipmentOutOfScope(req, res, id)) return;
+    if (!canSeeClient(req, Number(body.clientId))) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
+    }
     if (
       !body.clientId ||
       typeof body.internalCode !== 'string' ||
@@ -396,12 +436,13 @@ app.put('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/equipment/:id/telemetry', requireAdminAuth, async (req, res) => {
+app.patch('/api/admin/equipment/:id/telemetry', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de equipo inválido.' });
     }
+    if (await denyEquipmentOutOfScope(req, res, id)) return;
     const updated = await updateEquipmentTelemetry(id, {
       currentHourMeter:
         req.body?.currentHourMeter !== undefined ? Number(req.body.currentHourMeter) : undefined,
@@ -416,12 +457,13 @@ app.patch('/api/admin/equipment/:id/telemetry', requireAdminAuth, async (req, re
   }
 });
 
-app.delete('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
+app.delete('/api/admin/equipment/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de equipo inválido.' });
     }
+    if (await denyEquipmentOutOfScope(req, res, id)) return;
     const deleted = await deleteEquipment(id);
     if (!deleted) {
       return res.status(404).json({ error: 'Equipo no encontrado.' });
@@ -433,12 +475,13 @@ app.delete('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
 });
 
 // Maintenance plan update
-app.put('/api/admin/maintenance/:equipmentId', requireAdminAuth, async (req, res) => {
+app.put('/api/admin/maintenance/:equipmentId', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const equipmentId = Number(req.params.equipmentId);
     if (!Number.isInteger(equipmentId) || equipmentId <= 0) {
       return res.status(400).json({ error: 'ID de equipo inválido.' });
     }
+    if (await denyEquipmentOutOfScope(req, res, equipmentId)) return;
     const body = req.body || {};
     const updated = await updateMaintenancePlan(equipmentId, {
       lastMaintenanceDate: body.lastMaintenanceDate || '',
@@ -460,12 +503,13 @@ app.put('/api/admin/maintenance/:equipmentId', requireAdminAuth, async (req, res
 });
 
 // Interventions
-app.get('/api/admin/equipment/:id/interventions', requireAdminAuth, async (req, res) => {
+app.get('/api/admin/equipment/:id/interventions', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de equipo inválido.' });
     }
+    if (await denyEquipmentOutOfScope(req, res, id)) return;
     const rows = await listInterventionsByEquipment(id);
     return res.json(rows);
   } catch (error: any) {
@@ -488,6 +532,7 @@ app.post('/api/admin/interventions', requireAdminAuth, async (req: AuthRequest, 
         error: 'Complete equipo, fecha, número de folio, descripción y resultado final.',
       });
     }
+    if (await denyEquipmentOutOfScope(req, res, Number(body.equipmentId))) return;
     const created = await createIntervention({
       equipmentId: Number(body.equipmentId),
       interventionDate: body.interventionDate,
@@ -517,11 +562,14 @@ app.post('/api/admin/interventions', requireAdminAuth, async (req: AuthRequest, 
   }
 });
 
-app.put('/api/admin/interventions/:id', requireAdminAuth, async (req, res) => {
+app.put('/api/admin/interventions/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de intervención inválido.' });
+    }
+    if (clientScope(req) !== null && !canSeeClient(req, await getInterventionClientId(id))) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
     }
     const body = req.body || {};
     const updated = await updateIntervention(id, {
@@ -549,11 +597,14 @@ app.put('/api/admin/interventions/:id', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.delete('/api/admin/interventions/:id', requireAdminAuth, async (req, res) => {
+app.delete('/api/admin/interventions/:id', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID de intervención inválido.' });
+    }
+    if (clientScope(req) !== null && !canSeeClient(req, await getInterventionClientId(id))) {
+      return res.status(403).json({ error: OUT_OF_SCOPE });
     }
     const deleted = await deleteIntervention(id);
     if (!deleted) {
@@ -614,10 +665,16 @@ const ROLES = ['admin', 'manager', 'team'] as const;
 type Role = (typeof ROLES)[number];
 const isRole = (r: unknown): r is Role => typeof r === 'string' && (ROLES as readonly string[]).includes(r);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** null = all clients; otherwise a list of client ids */
+const isClientIdList = (v: unknown): v is number[] | null =>
+  v === null || (Array.isArray(v) && v.length <= 1000 && v.every((n) => Number.isInteger(n) && n > 0));
 
 app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req: AuthRequest, res) => {
   try {
-    const { email, fullName, password, role } = req.body || {};
+    const { email, fullName, password, role, allowedClientIds } = req.body || {};
+    if (allowedClientIds !== undefined && !isClientIdList(allowedClientIds)) {
+      return res.status(400).json({ error: 'Lista de clientes inválida.' });
+    }
     if (typeof fullName !== 'string' || !fullName.trim() || typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
       return res.status(400).json({ error: 'Ingrese nombre completo y un correo válido.' });
     }
@@ -637,6 +694,7 @@ app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req: Aut
       fullName,
       passwordHash: hashPassword(password),
       role: newRole,
+      allowedClientIds: newRole === 'team' && Array.isArray(allowedClientIds) ? allowedClientIds : null,
     });
     return res.status(201).json(created);
   } catch (error: any) {
@@ -651,7 +709,16 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Administrador inválido.' });
     }
-    const { isActive, password, role } = req.body || {};
+    const { isActive, password, role, fullName, email, title, phone, allowedClientIds } = req.body || {};
+    if (allowedClientIds !== undefined && !isClientIdList(allowedClientIds)) {
+      return res.status(400).json({ error: 'Lista de clientes inválida.' });
+    }
+    if (fullName !== undefined && (typeof fullName !== 'string' || !fullName.trim())) {
+      return res.status(400).json({ error: 'El nombre completo es obligatorio.' });
+    }
+    if (email !== undefined && (typeof email !== 'string' || !EMAIL_RE.test(email.trim()))) {
+      return res.status(400).json({ error: 'Ingrese un correo válido.' });
+    }
     if (role !== undefined && !isRole(role)) {
       return res.status(400).json({ error: 'Perfil inválido.' });
     }
@@ -669,12 +736,29 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
     if (password !== undefined && (typeof password !== 'string' || password.length < 4)) {
       return res.status(400).json({ error: 'La clave temporal debe tener al menos 4 caracteres.' });
     }
+    if (typeof email === 'string') {
+      const other = await getUserByEmail(email);
+      if (other && other.id !== id) {
+        return res.status(400).json({ error: 'Ese correo ya está en uso por otro usuario.' });
+      }
+    }
     const updated = await updateAdminUser(id, {
+      fullName: typeof fullName === 'string' ? fullName : undefined,
+      email: typeof email === 'string' ? email : undefined,
+      title: typeof title === 'string' ? title : undefined,
+      phone: typeof phone === 'string' ? phone : undefined,
       isActive: typeof isActive === 'boolean' ? isActive : undefined,
       passwordHash: typeof password === 'string' ? hashPassword(password) : undefined,
       // A password set by an administrator is temporary: ask for a new one at next login
       mustChangePassword: typeof password === 'string' ? true : undefined,
       role: isRole(role) ? role : undefined,
+      // Client restriction only applies to Team; any other profile sees every client
+      allowedClientIds:
+        allowedClientIds !== undefined || (isRole(role) && role !== 'team')
+          ? (isRole(role) ? role : target.role) === 'team'
+            ? (allowedClientIds ?? null)
+            : null
+          : undefined,
     });
     if (!updated) return res.status(404).json({ error: 'Administrador no encontrado.' });
     return res.json({ ok: true });

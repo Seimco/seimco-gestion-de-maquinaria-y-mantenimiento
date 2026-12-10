@@ -101,7 +101,7 @@ export function EquipmentFormModal({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, w, h);
-          setPhotoUrl(canvas.toDataURL('image/jpeg', 0.82));
+          setPhotoUrl(canvas.toDataURL('image/jpeg', 0.72));
         }
       };
       img.src = String(reader.result);
@@ -343,7 +343,7 @@ export function EquipmentFormModal({
               <div className="sm:col-span-4">
                 <div className="aspect-4/3 bg-zinc-100 border border-zinc-200 rounded-lg overflow-hidden flex items-center justify-center">
                   {photoUrl ? (
-                    <img
+                    <img loading="lazy" decoding="async"
                       src={photoUrl}
                       alt="Vista previa del equipo"
                       referrerPolicy="no-referrer"

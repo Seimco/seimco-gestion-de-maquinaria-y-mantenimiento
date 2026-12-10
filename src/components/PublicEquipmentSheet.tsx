@@ -16,10 +16,6 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import {
-  downloadEquipmentHistoryPdf,
-  downloadServiceReportPdf,
-} from '../lib/pdfGenerator.ts';
-import {
   InterventionRecord,
   OPERATIONAL_STATUS_META,
   PublicEquipmentSheetData,
@@ -109,6 +105,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
   async function handleDownloadHistoryPdf() {
     setDownloadingHistory(true);
     try {
+      const { downloadEquipmentHistoryPdf } = await import('../lib/pdfGenerator.ts');
       await downloadEquipmentHistoryPdf({
         internalCode: equipment.internalCode,
         name: equipment.name,
@@ -131,6 +128,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
   async function handleDownloadFolioPdf(row: InterventionRecord) {
     setDownloadingFolioId(row.id);
     try {
+      const { downloadServiceReportPdf } = await import('../lib/pdfGenerator.ts');
       await downloadServiceReportPdf({
         intervention: row,
         equipment: {
@@ -205,7 +203,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
           <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
             <div className="md:col-span-5 bg-zinc-100 aspect-4/3 md:aspect-auto md:min-h-[260px] flex items-center justify-center overflow-hidden">
               {equipment.photoUrl ? (
-                <img
+                <img loading="lazy" decoding="async"
                   src={equipment.photoUrl}
                   alt={equipment.name}
                   referrerPolicy="no-referrer"
@@ -613,7 +611,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                         key={ph.id || i}
                         className="border border-zinc-200 rounded-lg overflow-hidden bg-zinc-50"
                       >
-                        <img
+                        <img loading="lazy" decoding="async"
                           src={ph.imageData}
                           alt={ph.caption || `Evidencia ${i + 1}`}
                           referrerPolicy="no-referrer"

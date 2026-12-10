@@ -37,7 +37,6 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { downloadServiceReportPdf } from '../lib/pdfGenerator.ts';
 import {
   AdminUser,
   ClientRecord,
@@ -178,9 +177,12 @@ export function AdminDashboard({
     email: '',
     password: '',
     role: 'team' as UserRole,
+    allowedClientIds: null as number[] | null,
   });
   const [savingUser, setSavingUser] = useState(false);
   const isAdmin = currentUser.role === 'admin';
+  // Team users limited to some clients cannot create or delete clients
+  const clientRestricted = currentUser.role === 'team' && Array.isArray(currentUser.allowedClientIds);
   // Admin and Manager manage users and the company identity data; Team does not
   const canManage = currentUser.role === 'admin' || currentUser.role === 'manager';
   const roleLabel = (role: string) =>
@@ -205,6 +207,21 @@ export function AdminDashboard({
     });
   }, [currentUser]);
   const [userAction, setUserAction] = useState<{ type: 'password' | 'delete'; user: AdminUser } | null>(null);
+  const [editUser, setEditUser] = useState<{
+    user: AdminUser;
+    fullName: string;
+    email: string;
+    title: string;
+    phone: string;
+    role: UserRole;
+    isActive: boolean;
+    allowedClientIds: number[] | null;
+  } | null>(null);
+  const [clientReport, setClientReport] = useState<{ clientId: number; selected: number[] } | null>(null);
+  const [clientReportBusy, setClientReportBusy] = useState(false);
+  const [clientReportError, setClientReportError] = useState('');
+  const [editUserBusy, setEditUserBusy] = useState(false);
+  const [editUserError, setEditUserError] = useState('');
   const [userActionPassword, setUserActionPassword] = useState('');
   const [userActionBusy, setUserActionBusy] = useState(false);
   const [userActionError, setUserActionError] = useState('');
@@ -632,7 +649,7 @@ export function AdminDashboard({
         method: 'POST',
         body: newAdminForm,
       });
-      setNewAdminForm({ username: '', fullName: '', email: '', password: '', role: 'team' });
+      setNewAdminForm({ username: '', fullName: '', email: '', password: '', role: 'team', allowedClientIds: null });
       await loadAdminUsers();
     } catch (err: any) {
       setBannerError(err.message || 'Error al agregar administrador.');
@@ -646,6 +663,7 @@ export function AdminDashboard({
     if (!company || currentUser.id === 0) return company;
     return {
       ...company,
+      companyRepresentativeName: company.representativeName,
       representativeName: currentUser.fullName,
       representativeTitle: currentUser.title || '',
       phone: currentUser.phone || company.phone,
@@ -671,26 +689,125 @@ export function AdminDashboard({
     }
   }
 
-  async function handleToggleUserActive(u: AdminUser) {
-    setBannerError('');
+  async function handleGenerateClientReport() {
+    if (!clientReport) return;
+    const client = clients.find((c) => c.id === clientReport.clientId);
+    if (!client) return;
+    const chosen = sortedEquipment.filter((e) => clientReport.selected.includes(e.id));
+    if (chosen.length === 0) {
+      setClientReportError('Seleccione al menos un equipo.');
+      return;
+    }
+    setClientReportBusy(true);
+    setClientReportError('');
     try {
-      await apiRequest(`/api/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: { isActive: !(u.isActive ?? true) },
+      const histories = await Promise.all(
+        chosen.map((e) => apiRequest<InterventionRecord[]>(`/api/admin/equipment/${e.id}/interventions`))
+      );
+      const { downloadClientReportPdf } = await import('../lib/pdfGenerator.ts');
+      await downloadClientReportPdf({
+        client,
+        company: reportCompany,
+        equipment: chosen.map((e, i) => ({
+          internalCode: e.internalCode,
+          name: e.name,
+          clientName: client.name,
+          brand: e.brand,
+          model: e.model,
+          serialNumber: e.serialNumber,
+          manufactureYear: e.manufactureYear,
+          currentHourMeter: e.currentHourMeter,
+          operationalStatus: e.operationalStatus,
+          photoUrl: e.photoUrl,
+          maintenance: e.maintenance,
+          interventions: histories[i],
+        })),
       });
-      await loadAdminUsers();
+      setClientReport(null);
     } catch (err: any) {
-      setBannerError(err.message || 'No se pudo actualizar el administrador.');
+      setClientReportError(err.message || 'No se pudo generar el informe.');
+    } finally {
+      setClientReportBusy(false);
     }
   }
 
-  async function handleChangeUserRole(u: AdminUser, role: UserRole) {
-    setBannerError('');
+  /** Team profile: choose between every client or only some of them. */
+  function renderClientAccess(value: number[] | null, onChange: (v: number[] | null) => void) {
+    const restricted = Array.isArray(value);
+    return (
+      <div className="col-span-full border border-zinc-200 rounded-lg p-3 space-y-2 bg-zinc-50/60">
+        <div className="text-xs font-semibold text-zinc-800">Clientes que puede ver</div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input type="radio" checked={!restricted} onChange={() => onChange(null)} className="accent-red-700" />
+            Todos los clientes
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input type="radio" checked={restricted} onChange={() => onChange(value ?? [])} className="accent-red-700" />
+            Solo los que yo elija
+          </label>
+        </div>
+        {restricted && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pt-1">
+            {clients.length === 0 && <div className="text-xs text-zinc-500">No hay clientes registrados.</div>}
+            {clients.map((c) => (
+              <label key={c.id} className="flex items-center gap-2 text-sm cursor-pointer bg-white border border-zinc-200 rounded px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={value!.includes(c.id)}
+                  onChange={() => onChange(value!.includes(c.id) ? value!.filter((x) => x !== c.id) : [...value!, c.id])}
+                  className="w-4 h-4 accent-red-700 shrink-0"
+                />
+                <span className="truncate">{c.name}</span>
+              </label>
+            ))}
+            {value!.length === 0 && clients.length > 0 && (
+              <div className="sm:col-span-2 text-xs text-amber-700">Sin clientes marcados no verá ningún equipo.</div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function openEditUser(u: AdminUser) {
+    setEditUserError('');
+    setEditUser({
+      user: u,
+      fullName: u.fullName || '',
+      email: u.email || '',
+      title: u.title || '',
+      phone: u.phone || '',
+      role: u.role as UserRole,
+      isActive: u.isActive ?? true,
+      allowedClientIds: u.allowedClientIds ?? null,
+    });
+  }
+
+  async function handleSaveUserEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editUser) return;
+    setEditUserBusy(true);
+    setEditUserError('');
     try {
-      await apiRequest(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { role } });
+      await apiRequest(`/api/admin/users/${editUser.user.id}`, {
+        method: 'PATCH',
+        body: {
+          fullName: editUser.fullName,
+          email: editUser.email,
+          title: editUser.title,
+          phone: editUser.phone,
+          role: editUser.role,
+          isActive: editUser.isActive,
+          allowedClientIds: editUser.role === 'team' ? editUser.allowedClientIds : null,
+        },
+      });
+      setEditUser(null);
       await loadAdminUsers();
     } catch (err: any) {
-      setBannerError(err.message || 'No se pudo cambiar el rol.');
+      setEditUserError(err.message || 'No se pudo guardar el usuario.');
+    } finally {
+      setEditUserBusy(false);
     }
   }
 
@@ -752,9 +869,33 @@ export function AdminDashboard({
     setActionMenu({ key, top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
   }
 
-  function previewServiceReport(row: InterventionRecord, eq: EquipmentFull) {
-    downloadServiceReportPdf({
-      intervention: row,
+  /** Interventions in the dashboard list come without photo data; load the full record on demand. */
+  async function loadFullIntervention(row: InterventionRecord): Promise<InterventionRecord> {
+    if (!row.photoCount) return row;
+    const rows = await apiRequest<InterventionRecord[]>(`/api/admin/equipment/${row.equipmentId}/interventions`);
+    return rows.find((r) => r.id === row.id) || row;
+  }
+
+  async function openEditIntervention(row: InterventionRecord) {
+    try {
+      setEditingIntervention(await loadFullIntervention(row));
+      setInterventionModalOpen(true);
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo cargar la intervención.');
+    }
+  }
+
+  async function previewServiceReport(row: InterventionRecord, eq: EquipmentFull) {
+    let full: InterventionRecord;
+    try {
+      full = await loadFullIntervention(row);
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo cargar la intervención.');
+      return;
+    }
+    const { downloadServiceReportPdf } = await import('../lib/pdfGenerator.ts');
+    await downloadServiceReportPdf({
+      intervention: full,
       equipment: {
         internalCode: eq.internalCode,
         name: eq.name,
@@ -808,8 +949,7 @@ export function AdminDashboard({
               type="button"
               onClick={() => {
                 setActionMenu(null);
-                setEditingIntervention(row);
-                setInterventionModalOpen(true);
+                void openEditIntervention(row);
               }}
               className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
             >
@@ -1015,7 +1155,7 @@ export function AdminDashboard({
 
           <div className="flex items-center gap-3 shrink-0">
             {activeTab === 'clients' ? (
-              <button
+              clientRestricted ? null : <button
                 type="button"
                 onClick={openNewClientModal}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
@@ -1297,7 +1437,7 @@ export function AdminDashboard({
                               <div className="flex items-center gap-3">
                                 <div className="hidden sm:flex w-12 h-9 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 items-center justify-center">
                                   {item.photoUrl ? (
-                                    <img
+                                    <img loading="lazy" decoding="async"
                                       src={item.photoUrl}
                                       alt={item.name}
                                       referrerPolicy="no-referrer"
@@ -1496,7 +1636,7 @@ export function AdminDashboard({
                           <div className="flex items-start gap-3">
                             <div className="w-14 h-11 rounded-lg border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
                               {item.photoUrl ? (
-                                <img
+                                <img loading="lazy" decoding="async"
                                   src={item.photoUrl}
                                   alt={item.name}
                                   referrerPolicy="no-referrer"
@@ -1622,7 +1762,7 @@ export function AdminDashboard({
                       >
                         <div className="relative aspect-16/10 bg-zinc-100 border-b border-zinc-200 overflow-hidden">
                           {item.photoUrl ? (
-                            <img
+                            <img loading="lazy" decoding="async"
                               src={item.photoUrl}
                               alt={item.name}
                               referrerPolicy="no-referrer"
@@ -1892,7 +2032,7 @@ export function AdminDashboard({
                       {filteredInterventions.map((row) => {
                         const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
                         const typeMeta = WORK_TYPE_META[row.workType];
-                        const photoCount = row.photos?.length || 0;
+                        const photoCount = row.photoCount ?? row.photos?.length ?? 0;
                         return (
                           <tr
                             key={row.id}
@@ -1956,7 +2096,7 @@ export function AdminDashboard({
                   {filteredInterventions.map((row) => {
                     const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
                     const typeMeta = WORK_TYPE_META[row.workType];
-                    const photoCount = row.photos?.length || 0;
+                    const photoCount = row.photoCount ?? row.photos?.length ?? 0;
                     return (
                       <article
                         key={row.id}
@@ -2073,7 +2213,7 @@ export function AdminDashboard({
                             const eq = row.equipmentId
                               ? equipmentMap.get(row.equipmentId)
                               : undefined;
-                            const photoCount = row.photos?.length || 0;
+                            const photoCount = row.photoCount ?? row.photos?.length ?? 0;
                             return (
                               <article
                                 key={row.id}
@@ -2239,6 +2379,20 @@ export function AdminDashboard({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        disabled={clientEquipment.length === 0}
+                        onClick={() => {
+                          setClientReportError('');
+                          setClientReport({ clientId: c.id, selected: clientEquipment.map((e) => e.id) });
+                        }}
+                        className="inline-flex items-center gap-1.5 mr-1 px-3 py-1.5 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-40"
+                        title="Descargar informe completo del cliente"
+                      >
+                        <FileDown className="w-4 h-4" />
+                        <span className="hidden sm:inline">Descargar informe</span>
+                        <span className="sm:hidden">Informe</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditClientModal(c)}
                         className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
                         title="Editar cliente"
@@ -2248,6 +2402,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteClient(c)}
+                        hidden={clientRestricted}
                         className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
                         title="Eliminar cliente"
                       >
@@ -2291,7 +2446,7 @@ export function AdminDashboard({
                             >
                               <span className="w-14 h-11 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
                                 {item.photoUrl ? (
-                                  <img
+                                  <img loading="lazy" decoding="async"
                                     src={item.photoUrl}
                                     alt={item.name}
                                     referrerPolicy="no-referrer"
@@ -2389,6 +2544,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteClient(c)}
+                          hidden={clientRestricted}
                           className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
                           title="Eliminar cliente"
                         >
@@ -2404,7 +2560,7 @@ export function AdminDashboard({
 
           {/* TAB 5: COMPANY SETTINGS & ADMIN USERS */}
           {activeTab === 'profile' && (
-            <section className="max-w-4xl bg-white border border-zinc-200 rounded-xl overflow-hidden">
+            <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
               <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200">
                 <div className="flex items-center gap-4 min-w-0">
                   <span className="w-14 h-14 rounded-full bg-red-700 text-white flex items-center justify-center shrink-0">
@@ -2417,23 +2573,39 @@ export function AdminDashboard({
                     </div>
                   </div>
                 </div>
-                {currentUser.id !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPwForm({ current: '', next: '', confirm: '' });
-                      setPwMsg(null);
-                      setPwModalOpen(true);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50 shrink-0"
-                  >
-                    Cambiar contraseña
-                  </button>
-                )}
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const { openManagerManual } = await import('../lib/managerManual.ts');
+                        openManagerManual(company);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                    >
+                      <FileDown className="w-4 h-4" />
+                      Manual de uso
+                    </button>
+                  )}
+                  {currentUser.id !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPwForm({ current: '', next: '', confirm: '' });
+                        setPwMsg(null);
+                        setPwModalOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                    >
+                      Cambiar contraseña
+                    </button>
+                  )}
+                </div>
               </div>
 
+              <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x divide-zinc-200">
               {/* Company identity: Admin & Manager edit, Team reads */}
-              <form onSubmit={handleSaveCompanySettings} className="p-6 space-y-4 border-b border-zinc-200">
+              <form onSubmit={handleSaveCompanySettings} className="p-6 space-y-4 border-b lg:border-b-0 border-zinc-200 flex flex-col">
                 <div>
                   <h3 className="text-sm font-bold text-zinc-950">Empresa Administradora (Etiquetas QR y Reportes)</h3>
                   <p className="text-xs text-zinc-600 mt-0.5">
@@ -2481,7 +2653,7 @@ export function AdminDashboard({
                   </div>
                 </div>
                 {canManage && (
-                  <div className="flex justify-end">
+                  <div className="flex justify-end mt-auto">
                     <button
                       type="submit"
                       disabled={savingSettings}
@@ -2575,6 +2747,7 @@ export function AdminDashboard({
                   </form>
                 )}
               </div>
+              </div>
             </section>
           )}
 
@@ -2604,11 +2777,15 @@ export function AdminDashboard({
                   // A Manager cannot modify Admin profiles
                   const locked = isMe || (!isAdmin && u.role === 'admin');
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={u.id}
-                      className="p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4"
+                      onClick={() => (isMe ? setActiveTab('profile') : !locked && openEditUser(u))}
+                      disabled={locked && !isMe}
+                      title={isMe ? 'Editar mis datos' : locked ? 'Solo un Admin puede editar este usuario' : 'Editar usuario'}
+                      className="w-full text-left p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-50 disabled:hover:bg-transparent disabled:cursor-default transition-colors"
                     >
-                      <div className="min-w-0 flex items-center gap-3">
+                      <span className="min-w-0 flex items-center gap-3">
                         <span
                           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                             active ? 'bg-red-50 text-red-700' : 'bg-zinc-100 text-zinc-400'
@@ -2616,31 +2793,25 @@ export function AdminDashboard({
                         >
                           <UserRound className="w-4 h-4" />
                         </span>
-                        <div className="min-w-0">
-                          <div className={`text-sm font-semibold truncate ${active ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                        <span className="min-w-0">
+                          <span className={`block text-sm font-semibold truncate ${active ? 'text-zinc-900' : 'text-zinc-400'}`}>
                             {u.fullName}
                             {isMe && <span className="ml-1.5 text-xs font-medium text-zinc-500">(tú)</span>}
-                          </div>
-                          <div className="text-xs text-zinc-500 truncate">{u.email}</div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
-                        {locked ? (
-                          <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-zinc-50 text-zinc-700 border-zinc-200">
-                            {roleLabel(u.role)}
                           </span>
-                        ) : (
-                          <select
-                            value={u.role}
-                            onChange={(e) => handleChangeUserRole(u, e.target.value as UserRole)}
-                            className="px-2 py-1 text-xs border border-zinc-300 rounded-lg bg-white"
-                            aria-label="Perfil"
-                          >
-                            {isAdmin && <option value="admin">Admin</option>}
-                            <option value="manager">Manager</option>
-                            <option value="team">Team</option>
-                          </select>
-                        )}
+                          <span className="block text-xs text-zinc-500 truncate">
+                            {u.email}
+                            {u.title ? ` · ${u.title}` : ''}
+                            {u.phone ? ` · ${u.phone}` : ''}
+                            {u.role === 'team' && Array.isArray(u.allowedClientIds)
+                              ? ` · ${u.allowedClientIds.length} ${u.allowedClientIds.length === 1 ? 'cliente asignado' : 'clientes asignados'}`
+                              : ''}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-zinc-50 text-zinc-700 border-zinc-200">
+                          {roleLabel(u.role)}
+                        </span>
                         {u.mustChangePassword && (
                           <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-amber-50 text-amber-800 border-amber-200">
                             Clave temporal
@@ -2655,42 +2826,9 @@ export function AdminDashboard({
                         >
                           {active ? 'Activo' : 'Inactivo'}
                         </span>
-                        {!locked && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleUserActive(u)}
-                              className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
-                            >
-                              {active ? 'Desactivar' : 'Activar'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setUserAction({ type: 'password', user: u });
-                                setUserActionPassword('');
-                                setUserActionError('');
-                              }}
-                              className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
-                            >
-                              Cambiar clave
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setUserAction({ type: 'delete', user: u });
-                                setUserActionError('');
-                              }}
-                              className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
-                              title="Eliminar administrador"
-                              aria-label="Eliminar administrador"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
+                        {!(locked && !isMe) && <Pencil className="w-4 h-4 text-zinc-400" />}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
@@ -2734,6 +2872,10 @@ export function AdminDashboard({
                     <option value="manager">Perfil: Manager</option>
                     {isAdmin && <option value="admin">Perfil: Admin</option>}
                   </select>
+                  {newAdminForm.role === 'team' &&
+                    renderClientAccess(newAdminForm.allowedClientIds, (v) =>
+                      setNewAdminForm({ ...newAdminForm, allowedClientIds: v })
+                    )}
                 </div>
                 <div className="flex justify-end">
                   <button
@@ -2812,6 +2954,229 @@ export function AdminDashboard({
         </div>
       )}
 
+      {/* Client report: choose equipment */}
+      {clientReport && (() => {
+        const rc = clients.find((x) => x.id === clientReport.clientId);
+        const list = sortedEquipment.filter((e) => e.clientId === clientReport.clientId);
+        const allOn = list.length > 0 && list.every((e) => clientReport.selected.includes(e.id));
+        const toggle = (id: number) =>
+          setClientReport({
+            ...clientReport,
+            selected: clientReport.selected.includes(id)
+              ? clientReport.selected.filter((x) => x !== id)
+              : [...clientReport.selected, id],
+          });
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+            <div className="w-full max-w-lg max-h-[90vh] flex flex-col bg-white border border-zinc-200 rounded-xl shadow-2xl">
+              <div className="p-5 pb-3 flex items-start justify-between gap-3 border-b border-zinc-100">
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-zinc-950">Informe del cliente</h3>
+                  <p className="text-xs text-zinc-500 truncate">
+                    {rc?.name} · Elige los equipos que saldrán en el PDF
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setClientReport(null)}
+                  className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                  aria-label="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <label className="px-5 py-2.5 flex items-center gap-3 text-sm font-semibold text-zinc-900 border-b border-zinc-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allOn}
+                  onChange={() =>
+                    setClientReport({ ...clientReport, selected: allOn ? [] : list.map((e) => e.id) })
+                  }
+                  className="w-4 h-4 accent-red-700"
+                />
+                Seleccionar todos ({clientReport.selected.length}/{list.length})
+              </label>
+              <ul className="flex-1 overflow-y-auto divide-y divide-zinc-100">
+                {list.map((e) => (
+                  <li key={e.id}>
+                    <label className="px-5 py-2.5 flex items-center gap-3 cursor-pointer hover:bg-zinc-50">
+                      <input
+                        type="checkbox"
+                        checked={clientReport.selected.includes(e.id)}
+                        onChange={() => toggle(e.id)}
+                        className="w-4 h-4 accent-red-700 shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-mono font-bold text-[11px] text-red-700">{e.internalCode}</span>
+                        <span className="block text-sm text-zinc-900 truncate">
+                          {e.name} · {e.brand} {e.model}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <div className="p-4 border-t border-zinc-100 space-y-2">
+                {clientReportError && <div className="text-xs text-red-700">{clientReportError}</div>}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setClientReport(null)}
+                    className="px-4 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clientReportBusy || clientReport.selected.length === 0}
+                    onClick={handleGenerateClientReport}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+                  >
+                    <FileDown className="w-4 h-4" />
+                    {clientReportBusy ? 'Generando...' : 'Ver informe'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Edit a user (Admin/Manager) */}
+      {editUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleSaveUserEdit}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white border border-zinc-200 rounded-xl shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-zinc-950">Editar usuario</h3>
+                <p className="text-xs text-zinc-500 truncate">{editUser.user.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditUser(null)}
+                className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Nombre completo *</label>
+                <input
+                  type="text"
+                  required
+                  value={editUser.fullName}
+                  onChange={(e) => setEditUser({ ...editUser, fullName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Correo (para ingresar) *</label>
+                <input
+                  type="email"
+                  required
+                  value={editUser.email}
+                  onChange={(e) => setEditUser({ ...editUser, email: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Cargo / Especialidad</label>
+                <input
+                  type="text"
+                  value={editUser.title}
+                  onChange={(e) => setEditUser({ ...editUser, title: e.target.value })}
+                  placeholder="Ej. Técnico Mecánico"
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Teléfono</label>
+                <input
+                  type="tel"
+                  value={editUser.phone}
+                  onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })}
+                  placeholder="+56 9 ..."
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Perfil</label>
+                <select
+                  value={editUser.role}
+                  onChange={(e) => setEditUser({ ...editUser, role: e.target.value as UserRole })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
+                >
+                  {isAdmin && <option value="admin">Admin</option>}
+                  <option value="manager">Manager</option>
+                  <option value="team">Team</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Estado</label>
+                <select
+                  value={editUser.isActive ? '1' : '0'}
+                  onChange={(e) => setEditUser({ ...editUser, isActive: e.target.value === '1' })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
+                >
+                  <option value="1">Activo</option>
+                  <option value="0">Desactivado (no puede ingresar)</option>
+                </select>
+              </div>
+              {editUser.role === 'team' &&
+                renderClientAccess(editUser.allowedClientIds, (v) => setEditUser({ ...editUser, allowedClientIds: v }))}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-3 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setUserAction({ type: 'password', user: editUser.user });
+                  setUserActionPassword('');
+                  setUserActionError('');
+                  setEditUser(null);
+                }}
+                className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+              >
+                Cambiar clave
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserAction({ type: 'delete', user: editUser.user });
+                  setUserActionError('');
+                  setEditUser(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Eliminar usuario
+              </button>
+            </div>
+            {editUserError && <div className="text-xs text-red-700">{editUserError}</div>}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditUser(null)}
+                className="px-4 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={editUserBusy}
+                className="px-4 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+              >
+                {editUserBusy ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Admin user: reset password / delete */}
       {userAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -2821,7 +3186,7 @@ export function AdminDashboard({
           >
             <div>
               <h3 className="text-base font-bold text-zinc-950">
-                {userAction.type === 'delete' ? 'Eliminar administrador' : 'Cambiar contraseña'}
+                {userAction.type === 'delete' ? 'Eliminar usuario' : 'Cambiar contraseña'}
               </h3>
               <p className="text-sm text-zinc-600 mt-1">
                 {userAction.type === 'delete'

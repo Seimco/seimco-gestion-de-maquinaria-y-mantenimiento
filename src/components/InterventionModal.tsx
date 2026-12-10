@@ -1,6 +1,5 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { Camera, CheckCircle2, FileDown, Trash2, X } from 'lucide-react';
-import { downloadServiceReportPdf } from '../lib/pdfGenerator.ts';
 import {
   CompanySettings,
   EquipmentFull,
@@ -106,7 +105,7 @@ export function InterventionModal({
             return;
           }
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
+          resolve(canvas.toDataURL('image/jpeg', 0.7));
         };
         img.onerror = () => reject(new Error('Archivo de imagen inválido.'));
         img.src = String(reader.result);
@@ -185,6 +184,7 @@ export function InterventionModal({
     if (!target || !selectedEquipment) return;
     setGeneratingPdf(true);
     try {
+      const { downloadServiceReportPdf } = await import('../lib/pdfGenerator.ts');
       await downloadServiceReportPdf({
         intervention: target,
         equipment: {
@@ -520,7 +520,7 @@ export function InterventionModal({
                     className="border border-zinc-200 rounded-lg overflow-hidden bg-zinc-50 flex flex-col"
                   >
                     <div className="relative aspect-4/3 bg-zinc-200">
-                      <img
+                      <img loading="lazy" decoding="async"
                         src={photo.imageData}
                         alt={`Evidencia ${idx + 1}`}
                         className="w-full h-full object-cover"
