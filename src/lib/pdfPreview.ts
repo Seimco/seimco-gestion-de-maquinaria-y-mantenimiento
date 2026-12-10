@@ -19,8 +19,16 @@ export function onPdfPreview(fn: Listener): () => void {
   };
 }
 
+let wordAllowed = true;
+
+/** The Cliente profile downloads reports only as PDF; this turns the Word option off for the session. */
+export function setWordExportAllowed(allowed: boolean): void {
+  wordAllowed = allowed;
+}
+
 /** Shows the PDF in the preview modal; falls back to a direct download. */
 export function showPdfPreview(req: PdfPreviewRequest): void {
+  if (!wordAllowed) req = { ...req, word: undefined };
   if (listener) listener(req);
   else req.doc.save(req.filename);
 }

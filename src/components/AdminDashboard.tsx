@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { setWordExportAllowed } from '../lib/pdfPreview.ts';
 import {
   ArrowLeft,
   Building2,
@@ -53,6 +54,7 @@ import {
 } from '../types.ts';
 import { AppFooter } from './AppFooter.tsx';
 import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
+import { NotificationsBell, NotificationsButton, NotificationsPanel, useNotifications } from './NotificationsPanel.tsx';
 import { EquipmentFormModal } from './EquipmentFormModal.tsx';
 import { InterventionModal } from './InterventionModal.tsx';
 import { MaintenancePlanModal } from './MaintenancePlanModal.tsx';
@@ -191,6 +193,13 @@ export function AdminDashboard({
     currentUser.role === 'client' || (currentUser.role === 'team' && Array.isArray(currentUser.allowedClientIds));
   // Cliente profile: sees only its own company and cannot create, edit or delete anything
   const readOnly = currentUser.role === 'client';
+  const notifications = useNotifications(interventions, equipment, String(currentUser.id || currentUser.email), currentUser.fullName);
+  const [notifOpen, setNotifOpen] = useState(false);
+  // Cliente downloads reports only as PDF (no Word option)
+  useEffect(() => {
+    setWordExportAllowed(!readOnly);
+    return () => setWordExportAllowed(true);
+  }, [readOnly]);
   // Admin and Manager manage users and the company identity data; Team does not
   const canManage = currentUser.role === 'admin' || currentUser.role === 'manager';
   const roleLabel = (role: string) =>
@@ -293,6 +302,22 @@ export function AdminDashboard({
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  // Keep notifications fresh: every 2 minutes, while the page is visible, reload
+  // equipment and interventions only (other state may be mid-edit in a form).
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const data = await apiRequest<{ equipment: EquipmentFull[]; interventions: InterventionRecord[] }>('/api/admin/dashboard');
+        setEquipment(data.equipment);
+        setInterventions(data.interventions);
+      } catch {
+        // silent: the next manual refresh shows any error
+      }
+    }, 120000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
@@ -1077,6 +1102,10 @@ export function AdminDashboard({
           })}
         </nav>
 
+        <div className="px-4 pb-2">
+          <NotificationsButton notifications={notifications} active={notifOpen} onClick={() => setNotifOpen((v) => !v)} />
+        </div>
+
         <div className="p-4 border-t border-zinc-800 space-y-3">
           <button
             type="button"
@@ -1151,6 +1180,16 @@ export function AdminDashboard({
                 );
               })}
             </nav>
+            <div className="px-3 pb-2">
+              <NotificationsButton
+                notifications={notifications}
+                active={notifOpen}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setNotifOpen(true);
+                }}
+              />
+            </div>
             <div className="p-4 border-t border-zinc-800 space-y-3">
               <button
                 type="button"
@@ -1206,6 +1245,9 @@ export function AdminDashboard({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <span className="lg:hidden">
+              <NotificationsBell notifications={notifications} onClick={() => setNotifOpen(true)} />
+            </span>
             {readOnly ? null : activeTab === 'clients' ? (
               clientRestricted ? null : <button
                 type="button"
@@ -2683,12 +2725,13 @@ export function AdminDashboard({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
-                  {canManage && (
+                  {(canManage || readOnly) && (
                     <button
                       type="button"
                       onClick={async () => {
-                        const { openManagerManual } = await import('../lib/managerManual.ts');
-                        openManagerManual(company);
+                        const manuals = await import('../lib/managerManual.ts');
+                        if (readOnly) manuals.openClientManual(company);
+                        else manuals.openManagerManual(company);
                       }}
                       className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
                     >
@@ -3432,6 +3475,14 @@ export function AdminDashboard({
           onOpenQrModal={(eq) => setQrModalEquipment(eq)}
           onOpenMaintenanceModal={(eq) => setMaintModalEquipment(eq)}
           readOnly={readOnly}
+        />
+      )}
+
+      {notifOpen && (
+        <NotificationsPanel
+          notifications={notifications}
+          onClose={() => setNotifOpen(false)}
+          onOpenEquipment={(id) => setDrawerEquipmentId(id)}
         />
       )}
 
