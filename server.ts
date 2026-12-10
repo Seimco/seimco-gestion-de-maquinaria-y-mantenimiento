@@ -18,6 +18,7 @@ import {
   getAuthSetupStatus,
   getCompanySettings,
   getPublicEquipmentByQrToken,
+  getUserByEmail,
   getUserById,
   getUserByUsername,
   listClients,
@@ -33,7 +34,7 @@ import {
   updateMaintenancePlan,
 } from './src/db/repository.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
-import { AuthRequest, requireAdminAuth } from './src/middleware/auth.ts';
+import { AuthRequest, requireAdminAuth, requireAdminRole, STAFF_ROLES } from './src/middleware/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -164,8 +165,10 @@ app.post('/api/auth/login', async (req, res) => {
       }
     }
 
-    const user = await getUserByUsername(username);
-    if (!user || !user.passwordHash || !user.isActive || user.role !== 'admin') {
+    const login = username.trim().toLowerCase();
+    const user =
+      (await getUserByUsername(login)) || (login.includes('@') ? await getUserByEmail(login) : null);
+    if (!user || !user.passwordHash || !user.isActive || !STAFF_ROLES.includes(user.role)) {
       return res.status(401).json({ error: 'Credenciales inválidas.' });
     }
 
@@ -190,6 +193,7 @@ app.post('/api/auth/login', async (req, res) => {
         email: user.email,
         fullName: user.fullName,
         role: user.role,
+        mustChangePassword: user.mustChangePassword,
       },
     });
   } catch (error: any) {
@@ -567,7 +571,7 @@ app.get('/api/admin/settings', requireAdminAuth, async (_req, res) => {
   }
 });
 
-app.put('/api/admin/settings', requireAdminAuth, async (req, res) => {
+app.put('/api/admin/settings', requireAdminAuth, requireAdminRole, async (req, res) => {
   try {
     const body = req.body || {};
     if (typeof body.companyName !== 'string' || !body.companyName.trim()) {
@@ -590,7 +594,7 @@ app.put('/api/admin/settings', requireAdminAuth, async (req, res) => {
 });
 
 // Admin Users management
-app.get('/api/admin/users', requireAdminAuth, async (_req, res) => {
+app.get('/api/admin/users', requireAdminAuth, requireAdminRole, async (_req, res) => {
   try {
     const rows = await listUsers();
     return res.json(rows);
@@ -599,9 +603,9 @@ app.get('/api/admin/users', requireAdminAuth, async (_req, res) => {
   }
 });
 
-app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
+app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req, res) => {
   try {
-    const { username, email, fullName, password } = req.body || {};
+    const { username, email, fullName, password, role } = req.body || {};
     if (
       typeof username !== 'string' ||
       typeof email !== 'string' ||
@@ -611,8 +615,8 @@ app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
     ) {
       return res.status(400).json({ error: 'Ingrese usuario válido, correo y nombre completo.' });
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    if (typeof password !== 'string' || password.length < 4) {
+      return res.status(400).json({ error: 'La clave temporal debe tener al menos 4 caracteres.' });
     }
     const passwordHash = hashPassword(password);
     const created = await createAdminUser({
@@ -620,6 +624,7 @@ app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
       email,
       fullName,
       passwordHash,
+      role: role === 'manager' ? 'manager' : 'admin',
     });
     return res.status(201).json(created);
   } catch (error: any) {
@@ -628,22 +633,31 @@ app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
 });
 
 // Activate / deactivate another administrator, or reset their password
-app.patch('/api/admin/users/:id', requireAdminAuth, async (req: AuthRequest, res) => {
+app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Administrador inválido.' });
     }
-    const { isActive, password } = req.body || {};
+    const { isActive, password, role } = req.body || {};
+    if (role !== undefined && role !== 'admin' && role !== 'manager') {
+      return res.status(400).json({ error: 'Rol inválido.' });
+    }
+    if (role !== undefined && req.adminUser?.id === id) {
+      return res.status(400).json({ error: 'No puede cambiar su propio rol.' });
+    }
     if (typeof isActive === 'boolean' && !isActive && req.adminUser?.id === id) {
       return res.status(400).json({ error: 'No puede desactivar su propia cuenta.' });
     }
-    if (password !== undefined && (typeof password !== 'string' || password.length < 6)) {
-      return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    if (password !== undefined && (typeof password !== 'string' || password.length < 4)) {
+      return res.status(400).json({ error: 'La clave temporal debe tener al menos 4 caracteres.' });
     }
     const updated = await updateAdminUser(id, {
       isActive: typeof isActive === 'boolean' ? isActive : undefined,
       passwordHash: typeof password === 'string' ? hashPassword(password) : undefined,
+      // A password set by an administrator is temporary: ask for a new one at next login
+      mustChangePassword: typeof password === 'string' ? true : undefined,
+      role: role === 'admin' || role === 'manager' ? role : undefined,
     });
     if (!updated) return res.status(404).json({ error: 'Administrador no encontrado.' });
     return res.json({ ok: true });
@@ -652,7 +666,7 @@ app.patch('/api/admin/users/:id', requireAdminAuth, async (req: AuthRequest, res
   }
 });
 
-app.delete('/api/admin/users/:id', requireAdminAuth, async (req: AuthRequest, res) => {
+app.delete('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -683,11 +697,20 @@ app.post('/api/auth/change-password', requireAdminAuth, async (req: AuthRequest,
       return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
     }
     const user = await getUserById(me.id);
-    if (!user || !user.passwordHash || typeof currentPassword !== 'string' ||
-        !verifyPassword(currentPassword, user.passwordHash)) {
-      return res.status(400).json({ error: 'La contraseña actual no es correcta.' });
+    if (!user || !user.passwordHash) {
+      return res.status(400).json({ error: 'Usuario no encontrado.' });
     }
-    await updateAdminUser(me.id, { passwordHash: hashPassword(newPassword) });
+    // Forced change right after logging in with the temporary password: the
+    // session already proves it, so the current password is not asked again.
+    if (!user.mustChangePassword) {
+      if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, user.passwordHash)) {
+        return res.status(400).json({ error: 'La contraseña actual no es correcta.' });
+      }
+    }
+    if (verifyPassword(newPassword, user.passwordHash)) {
+      return res.status(400).json({ error: 'La nueva contraseña debe ser distinta de la actual.' });
+    }
+    await updateAdminUser(me.id, { passwordHash: hashPassword(newPassword), mustChangePassword: false });
     return res.json({ ok: true });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al cambiar la contraseña.' });

@@ -39,6 +39,11 @@ if (rows.length) {
   }
 }
 
+// Incremental changes (idempotent)
+await client.query(
+  'alter table public.usuarios add column if not exists must_change_password boolean not null default false',
+);
+
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',
   'fotos_intervencion', 'codigos_qr', 'configuracion_empresa',

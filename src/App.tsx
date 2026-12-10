@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AdminLogin } from './components/AdminLogin.tsx';
+import { ForcePasswordChange } from './components/ForcePasswordChange.tsx';
 import { PublicEquipmentSheet } from './components/PublicEquipmentSheet.tsx';
 import {
   apiRequest,
@@ -113,6 +114,17 @@ export default function App() {
           setAdminUser(user);
           setNeedsFirstRunSetup(false);
         }}
+      />
+    );
+  }
+
+  // 5. First login with a temporary password: choose a personal one
+  if (adminUser.mustChangePassword) {
+    return (
+      <ForcePasswordChange
+        user={adminUser}
+        onDone={(user) => setAdminUser(user)}
+        onLogout={handleLogout}
       />
     );
   }

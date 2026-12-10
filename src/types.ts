@@ -21,6 +21,7 @@ export interface AdminUser {
   fullName: string;
   role: string;
   isActive?: boolean;
+  mustChangePassword?: boolean;
   hasPassword?: boolean;
   createdAt?: string;
 }

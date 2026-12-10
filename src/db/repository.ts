@@ -311,6 +311,21 @@ export async function getUserByUsername(username: string) {
   }
 }
 
+export async function getUserByEmail(email: string) {
+  try {
+    const rows = await db
+      .select()
+      .from(usuarios)
+      .where(eq(usuarios.email, email.trim().toLowerCase()))
+      .limit(2);
+    // Only unambiguous matches can log in by e-mail
+    return rows.length === 1 ? rows[0] : null;
+  } catch (error) {
+    console.error('Failed to fetch user by email:', error);
+    throw new Error('Error al consultar usuario.', { cause: error });
+  }
+}
+
 export async function getUserById(id: number) {
   try {
     const rows = await db.select().from(usuarios).where(eq(usuarios.id, id)).limit(1);
@@ -373,6 +388,7 @@ export async function listUsers() {
       fullName: u.fullName,
       role: u.role,
       isActive: u.isActive,
+      mustChangePassword: u.mustChangePassword,
       hasPassword: Boolean(u.passwordHash),
       createdAt: u.createdAt,
     }));
@@ -387,6 +403,7 @@ export async function createAdminUser(params: {
   email: string;
   fullName: string;
   passwordHash?: string | null;
+  role?: 'admin' | 'manager';
 }) {
   try {
     const normalizedUsername = params.username.trim().toLowerCase();
@@ -398,8 +415,9 @@ export async function createAdminUser(params: {
         email: params.email.trim().toLowerCase(),
         fullName: params.fullName.trim(),
         passwordHash: params.passwordHash || null,
-        role: 'admin',
+        role: params.role || 'admin',
         isActive: true,
+        mustChangePassword: true,
       })
       .returning();
     return {
@@ -409,6 +427,7 @@ export async function createAdminUser(params: {
       fullName: created.fullName,
       role: created.role,
       isActive: created.isActive,
+      mustChangePassword: created.mustChangePassword,
       hasPassword: Boolean(created.passwordHash),
       createdAt: created.createdAt,
     };
@@ -422,12 +441,19 @@ export async function createAdminUser(params: {
 
 export async function updateAdminUser(
   id: number,
-  patch: { isActive?: boolean; passwordHash?: string }
+  patch: {
+    isActive?: boolean;
+    passwordHash?: string;
+    mustChangePassword?: boolean;
+    role?: 'admin' | 'manager';
+  }
 ) {
   try {
     const values: Partial<typeof usuarios.$inferInsert> = {};
     if (typeof patch.isActive === 'boolean') values.isActive = patch.isActive;
     if (patch.passwordHash) values.passwordHash = patch.passwordHash;
+    if (typeof patch.mustChangePassword === 'boolean') values.mustChangePassword = patch.mustChangePassword;
+    if (patch.role) values.role = patch.role;
     if (Object.keys(values).length === 0) return null;
     const [updated] = await db.update(usuarios).set(values).where(eq(usuarios.id, id)).returning();
     return updated || null;

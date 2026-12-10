@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, ClipboardPlus, FileDown, Pencil, QrCode, Trash2, Wrench, X } from 'lucide-react';
+import { Camera, ClipboardPlus, FileDown, QrCode, Wrench, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { downloadEquipmentHistoryPdf, downloadServiceReportPdf } from '../lib/pdfGenerator.ts';
 import {
@@ -19,8 +19,6 @@ interface EquipmentDetailDrawerProps {
   refreshTrigger?: number;
   onClose: () => void;
   onAddIntervention: (equipmentId: number) => void;
-  onEditIntervention: (item: InterventionRecord) => void;
-  onDeleteIntervention: (item: InterventionRecord) => void;
   onOpenQrModal: (equipment: EquipmentFull) => void;
   onOpenMaintenanceModal: (equipment: EquipmentFull) => void;
 }
@@ -31,8 +29,6 @@ export function EquipmentDetailDrawer({
   refreshTrigger,
   onClose,
   onAddIntervention,
-  onEditIntervention,
-  onDeleteIntervention,
   onOpenQrModal,
   onOpenMaintenanceModal,
 }: EquipmentDetailDrawerProps) {
@@ -84,7 +80,10 @@ export function EquipmentDetailDrawer({
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-xs">
       <div className="w-full max-w-2xl bg-white h-full shadow-2xl border-l border-zinc-200 flex flex-col">
-        <div className="px-6 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between gap-4">
+        <div
+          className="px-4 sm:px-6 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between gap-4"
+          style={{ paddingTop: 'calc(1rem + env(safe-area-inset-top))' }}
+        >
           <div className="min-w-0">
             <div className="text-xs font-mono font-semibold text-red-700">
               {equipment.internalCode} · {equipment.client?.name}
@@ -101,89 +100,94 @@ export function EquipmentDetailDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div
+          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6"
+          style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}
+        >
           {/* Top summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch">
-            <div className="sm:col-span-5 aspect-4/3 bg-zinc-100 border border-zinc-200 rounded-lg overflow-hidden flex items-center justify-center">
-              {equipment.photoUrl ? (
-                <img
-                  src={equipment.photoUrl}
-                  alt={equipment.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="text-xs text-zinc-500">Sin fotografía</span>
-              )}
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row gap-4">
+              <div className="w-full sm:w-64 h-52 sm:h-48 shrink-0 bg-zinc-100 border border-zinc-200 rounded-lg overflow-hidden flex items-center justify-center">
+                {equipment.photoUrl ? (
+                  <img
+                    src={equipment.photoUrl}
+                    alt={equipment.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-xs text-zinc-500">Sin fotografía</span>
+                )}
+              </div>
+
+              <div className="flex-1 min-w-0 flex flex-col gap-3">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-zinc-500">Marca / Modelo</div>
+                    <div className="font-semibold text-zinc-900 break-words">
+                      {equipment.brand} {equipment.model}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-zinc-500">N° de Serie</div>
+                    <div className="font-mono font-semibold text-zinc-900 break-all">
+                      {equipment.serialNumber}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-zinc-500">Categoría / Año</div>
+                    <div className="font-medium text-zinc-900 break-words">
+                      {equipment.category} · {equipment.manufactureYear || '—'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-zinc-500">Horómetro Actual</div>
+                    <div className="font-mono font-bold text-base text-zinc-950 tabular-nums">
+                      {formatHourMeter(equipment.currentHourMeter)} h
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 mt-auto">
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                  >
+                    {statusMeta.label}
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${maintHealth.bgClass} ${maintHealth.textClass} ${maintHealth.borderClass}`}
+                  >
+                    {maintHealth.label}
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="sm:col-span-7 flex flex-col justify-between gap-3">
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <div className="text-zinc-500">Marca / Modelo</div>
-                  <div className="font-semibold text-zinc-900">
-                    {equipment.brand} {equipment.model}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-zinc-500">N° de Serie</div>
-                  <div className="font-mono font-semibold text-zinc-900">
-                    {equipment.serialNumber}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-zinc-500">Categoría / Año</div>
-                  <div className="font-medium text-zinc-900">
-                    {equipment.category} · {equipment.manufactureYear || '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-zinc-500">Horómetro Actual</div>
-                  <div className="font-mono font-bold text-base text-zinc-950 tabular-nums">
-                    {formatHourMeter(equipment.currentHourMeter)} h
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <span
-                  className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
-                >
-                  {statusMeta.label}
-                </span>
-                <span
-                  className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${maintHealth.bgClass} ${maintHealth.textClass} ${maintHealth.borderClass}`}
-                >
-                  {maintHealth.label}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onAddIntervention(equipment.id)}
-                  className="inline-flex items-center justify-center gap-1.5 w-[170.154404px] h-[25px] px-3 py-0 text-xs font-medium bg-red-700 text-white rounded-lg hover:bg-red-800 whitespace-nowrap shrink-0"
-                >
-                  <ClipboardPlus className="w-3.5 h-3.5" />
-                  Registrar intervención
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenQrModal(equipment)}
-                  className="inline-flex items-center justify-center gap-1.5 h-[25px] px-3 py-0 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap shrink-0"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  Código QR
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenMaintenanceModal(equipment)}
-                  className="inline-flex items-center justify-center gap-1.5 w-[149.669113px] h-[18px] px-3 py-0 text-xs font-medium bg-white border border-zinc-300 text-zinc-800 rounded-lg hover:bg-zinc-50 whitespace-nowrap shrink-0"
-                >
-                  <Wrench className="w-3.5 h-3.5" />
-                  Pauta mantención
-                </button>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onAddIntervention(equipment.id)}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-sm font-medium bg-red-700 text-white rounded-lg hover:bg-red-800 whitespace-nowrap"
+              >
+                <ClipboardPlus className="w-4 h-4" />
+                Registrar intervención
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenQrModal(equipment)}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap"
+              >
+                <QrCode className="w-4 h-4" />
+                Código QR
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenMaintenanceModal(equipment)}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-sm font-medium bg-white border border-zinc-300 text-zinc-800 rounded-lg hover:bg-zinc-50 whitespace-nowrap"
+              >
+                <Wrench className="w-4 h-4" />
+                Pauta mantención
+              </button>
             </div>
           </div>
 
@@ -305,23 +309,6 @@ export function EquipmentDetailDrawer({
                           >
                             <FileDown className="w-3 h-3" />
                             Informe PDF
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteIntervention(item)}
-                            className="p-1.5 text-zinc-500 hover:text-red-700 rounded hover:bg-red-50 transition-colors"
-                            title="Eliminar registro de intervención"
-                            aria-label="Eliminar registro de intervención"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onEditIntervention(item)}
-                            className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded hover:bg-zinc-100"
-                            title="Editar intervención"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>

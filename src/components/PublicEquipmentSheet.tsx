@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AppFooter } from './AppFooter.tsx';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -498,6 +499,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
             Consulta pública de solo lectura vinculada a código QR permanente
           </div>
         </footer>
+        <AppFooter className="pt-2" />
       </main>
 
       {/* Read-Only Intervention Technical Detail & Photo Gallery Modal */}

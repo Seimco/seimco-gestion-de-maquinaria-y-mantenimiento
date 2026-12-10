@@ -17,8 +17,9 @@ export const usuarios = pgTable('usuarios', {
   email: text('email').notNull(),
   fullName: text('full_name').notNull(),
   passwordHash: text('password_hash'),
-  role: text('role').notNull().default('admin'), // 'admin'
+  role: text('role').notNull().default('admin'), // 'admin' | 'manager'
   isActive: boolean('is_active').notNull().default(true),
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

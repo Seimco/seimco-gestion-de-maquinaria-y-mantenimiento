@@ -52,6 +52,7 @@ import {
   formatDateDisplay,
   formatHourMeter,
 } from '../types.ts';
+import { AppFooter } from './AppFooter.tsx';
 import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
 import { EquipmentFormModal } from './EquipmentFormModal.tsx';
 import { InterventionModal } from './InterventionModal.tsx';
@@ -173,8 +174,11 @@ export function AdminDashboard({
     fullName: '',
     email: '',
     password: '',
+    role: 'manager' as 'admin' | 'manager',
   });
   const [savingUser, setSavingUser] = useState(false);
+  const isAdmin = currentUser.role === 'admin';
+  const roleLabel = (role: string) => (role === 'manager' ? 'Manager' : 'Administrador');
   const [userAction, setUserAction] = useState<{ type: 'password' | 'delete'; user: AdminUser } | null>(null);
   const [userActionPassword, setUserActionPassword] = useState('');
   const [userActionBusy, setUserActionBusy] = useState(false);
@@ -603,7 +607,7 @@ export function AdminDashboard({
         method: 'POST',
         body: newAdminForm,
       });
-      setNewAdminForm({ username: '', fullName: '', email: '', password: '' });
+      setNewAdminForm({ username: '', fullName: '', email: '', password: '', role: 'manager' });
       await loadAdminUsers();
     } catch (err: any) {
       setBannerError(err.message || 'Error al agregar administrador.');
@@ -622,6 +626,16 @@ export function AdminDashboard({
       await loadAdminUsers();
     } catch (err: any) {
       setBannerError(err.message || 'No se pudo actualizar el administrador.');
+    }
+  }
+
+  async function handleChangeUserRole(u: AdminUser, role: 'admin' | 'manager') {
+    setBannerError('');
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { role } });
+      await loadAdminUsers();
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo cambiar el rol.');
     }
   }
 
@@ -768,15 +782,15 @@ export function AdminDashboard({
     { id: 'interventions', label: 'Intervenciones', icon: ClipboardList },
     { id: 'maintenance', label: 'Mantenciones', icon: Wrench },
     { id: 'clients', label: 'Clientes', icon: Building2 },
-    { id: 'settings', label: 'Administradores', icon: Settings },
-  ];
+    { id: 'settings', label: 'Usuarios', icon: Settings },
+  ].filter((n) => isAdmin || n.id !== 'settings') as { id: AdminTab; label: string; icon: typeof Truck }[];
 
   const tabTitles: Record<AdminTab, string> = {
     equipment: 'Base de Datos General de Equipos',
     interventions: 'Registro de Intervenciones y Mantenimiento',
     maintenance: 'Control de Próximas Mantenciones',
     clients: 'Administración de Clientes y Empresas',
-    settings: 'Administradores Autorizados',
+    settings: 'Usuarios y Accesos',
     profile: 'Mi Perfil',
   };
 
@@ -850,7 +864,10 @@ export function AdminDashboard({
             className="fixed inset-0 bg-black/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-xs bg-zinc-950 text-white h-full flex flex-col z-10">
+          <aside
+            className="relative w-64 max-w-xs bg-zinc-950 text-white h-full flex flex-col z-10"
+            style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
             <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-800">
               <span className="font-display font-extrabold text-lg">
                 {company?.companyName || 'SEIMCO'}
@@ -921,7 +938,10 @@ export function AdminDashboard({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar (3-zone contract) */}
-        <header className="h-16 bg-white border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+        <header
+          className="sticky top-0 z-30 bg-white border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0"
+          style={{ paddingTop: 'env(safe-area-inset-top)', minHeight: 'calc(4rem + env(safe-area-inset-top))' }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -932,7 +952,8 @@ export function AdminDashboard({
               <Menu className="w-5 h-5" />
             </button>
             <h1 className="text-base sm:text-lg font-bold text-zinc-950 truncate">
-              {tabTitles[activeTab]}
+              <span className="hidden sm:inline">{tabTitles[activeTab]}</span>
+              <span className="sm:hidden">{navItems.find((n) => n.id === activeTab)?.label || tabTitles[activeTab]}</span>
             </h1>
           </div>
 
@@ -944,7 +965,8 @@ export function AdminDashboard({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                Nuevo cliente
+                <span className="hidden sm:inline">Nuevo cliente</span>
+                <span className="sm:hidden">Nuevo</span>
               </button>
             ) : activeTab === 'interventions' ? (
               <button
@@ -958,7 +980,8 @@ export function AdminDashboard({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <ClipboardPlus className="w-4 h-4" />
-                Registrar intervención
+                <span className="hidden sm:inline">Registrar intervención</span>
+                <span className="sm:hidden">Registrar</span>
               </button>
             ) : activeTab === 'profile' || activeTab === 'settings' ? null : (
               <button
@@ -970,7 +993,8 @@ export function AdminDashboard({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                Nuevo equipo
+                <span className="hidden sm:inline">Nuevo equipo</span>
+                <span className="sm:hidden">Nuevo</span>
               </button>
             )}
           </div>
@@ -2332,7 +2356,9 @@ export function AdminDashboard({
                   </span>
                   <div className="min-w-0">
                     <h2 className="text-base font-bold text-zinc-950 truncate">{currentUser.fullName}</h2>
-                    <div className="text-xs text-zinc-500">Administrador</div>
+                    <div className="text-xs text-zinc-500">
+                      {currentUser.id === 0 ? 'Administrador (cuenta maestra)' : roleLabel(currentUser.role)}
+                    </div>
                   </div>
                 </div>
                 <dl className="text-sm divide-y divide-zinc-100 border-t border-zinc-100">
@@ -2360,7 +2386,7 @@ export function AdminDashboard({
                         onClick={() => setActiveTab('settings')}
                         className="font-semibold text-red-700 underline"
                       >
-                        Administradores
+                        Usuarios
                       </button>{' '}
                       y entre con ella.
                     </p>
@@ -2437,7 +2463,12 @@ export function AdminDashboard({
                 )}
 
                 <form onSubmit={handleSaveCompanySettings} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {!isAdmin && (
+                    <div className="p-3 text-xs bg-zinc-50 border border-zinc-200 text-zinc-600 rounded-lg">
+                      Solo un administrador puede modificar estos datos.
+                    </div>
+                  )}
+                  <fieldset disabled={!isAdmin} className="grid grid-cols-1 sm:grid-cols-2 gap-4 disabled:opacity-80">
                     <div>
                       <label className="block text-xs font-medium text-zinc-700 mb-1">
                         Marca Comercial *
@@ -2527,8 +2558,9 @@ export function AdminDashboard({
                         className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                       />
                     </div>
-                  </div>
+                  </fieldset>
 
+                  {isAdmin && (
                   <div className="flex justify-end">
                     <button
                       type="submit"
@@ -2538,6 +2570,7 @@ export function AdminDashboard({
                       {savingSettings ? 'Guardando...' : 'Guardar datos corporativos'}
                     </button>
                   </div>
+                  )}
                 </form>
               </section>
             </div>
@@ -2548,10 +2581,12 @@ export function AdminDashboard({
               <div>
                 <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
                   <Users className="w-4 h-4 text-red-700" />
-                  Administradores Autorizados
+                  Usuarios Autorizados
                 </h2>
                 <p className="text-xs text-zinc-600 mt-0.5">
-                  Cada persona entra con su propio usuario y contraseña. Desactive o elimine una cuenta para quitarle el acceso.
+                  Cada persona entra con su correo (o usuario) y su propia contraseña. Usted le entrega una clave temporal y,
+                  en su primer ingreso, el sistema le pide crear su contraseña personal. El <strong>Manager</strong> opera
+                  equipos, clientes e intervenciones, pero no gestiona usuarios ni los datos de la empresa.
                 </p>
               </div>
 
@@ -2588,6 +2623,26 @@ export function AdminDashboard({
                         </div>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
+                        {isMe ? (
+                          <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-zinc-50 text-zinc-700 border-zinc-200">
+                            {roleLabel(u.role)}
+                          </span>
+                        ) : (
+                          <select
+                            value={u.role === 'manager' ? 'manager' : 'admin'}
+                            onChange={(e) => handleChangeUserRole(u, e.target.value as 'admin' | 'manager')}
+                            className="px-2 py-1 text-xs border border-zinc-300 rounded-lg bg-white"
+                            aria-label="Rol"
+                          >
+                            <option value="manager">Manager</option>
+                            <option value="admin">Administrador</option>
+                          </select>
+                        )}
+                        {u.mustChangePassword && (
+                          <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-amber-50 text-amber-800 border-amber-200">
+                            Clave temporal
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
                             active
@@ -2638,8 +2693,8 @@ export function AdminDashboard({
               </div>
 
               <form onSubmit={handleCreateAdminUser} className="space-y-3 pt-4 border-t border-zinc-200">
-                <div className="text-sm font-semibold text-zinc-900">Agregar nuevo administrador</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="text-sm font-semibold text-zinc-900">Agregar nuevo usuario</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                   <input
                     type="text"
                     required
@@ -2665,14 +2720,26 @@ export function AdminDashboard({
                     className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                   />
                   <input
-                    type="password"
+                    type="text"
                     required
-                    minLength={6}
-                    placeholder="Contraseña (mín. 6)"
+                    minLength={4}
+                    autoComplete="off"
+                    placeholder="Clave temporal (mín. 4)"
                     value={newAdminForm.password}
                     onChange={(e) => setNewAdminForm({ ...newAdminForm, password: e.target.value })}
                     className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                   />
+                  <select
+                    value={newAdminForm.role}
+                    onChange={(e) =>
+                      setNewAdminForm({ ...newAdminForm, role: e.target.value as 'admin' | 'manager' })
+                    }
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
+                    aria-label="Rol"
+                  >
+                    <option value="manager">Manager</option>
+                    <option value="admin">Administrador</option>
+                  </select>
                 </div>
                 <div className="flex justify-end">
                   <button
@@ -2680,12 +2747,13 @@ export function AdminDashboard({
                     disabled={savingUser}
                     className="px-5 py-2 text-sm font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
                   >
-                    {savingUser ? 'Creando...' : 'Agregar administrador'}
+                    {savingUser ? 'Creando...' : 'Agregar usuario'}
                   </button>
                 </div>
               </form>
             </section>
           )}
+          <AppFooter className="pt-6 pb-2" />
         </main>
       </div>
 
@@ -2703,16 +2771,17 @@ export function AdminDashboard({
               <p className="text-sm text-zinc-600 mt-1">
                 {userAction.type === 'delete'
                   ? `${userAction.user.fullName} (@${userAction.user.username}) perderá el acceso de forma permanente.`
-                  : `Nueva contraseña para ${userAction.user.fullName} (@${userAction.user.username}).`}
+                  : `Clave temporal para ${userAction.user.fullName} (@${userAction.user.username}). Al entrar se le pedirá crear una nueva.`}
               </p>
             </div>
             {userAction.type === 'password' && (
               <input
-                type="password"
+                type="text"
                 required
-                minLength={6}
+                minLength={4}
                 autoFocus
-                placeholder="Nueva contraseña (mín. 6)"
+                autoComplete="off"
+                placeholder="Clave temporal (mín. 4)"
                 value={userActionPassword}
                 onChange={(e) => setUserActionPassword(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
@@ -2801,11 +2870,6 @@ export function AdminDashboard({
             setInterventionDefaultEquipId(eqId);
             setInterventionModalOpen(true);
           }}
-          onEditIntervention={(item) => {
-            setEditingIntervention(item);
-            setInterventionModalOpen(true);
-          }}
-          onDeleteIntervention={(item) => setConfirmDeleteIntervention(item)}
           onOpenQrModal={(eq) => setQrModalEquipment(eq)}
           onOpenMaintenanceModal={(eq) => setMaintModalEquipment(eq)}
         />

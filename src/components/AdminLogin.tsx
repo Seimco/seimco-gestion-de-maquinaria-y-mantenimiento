@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Lock, Shield, Wrench } from 'lucide-react';
 import { apiRequest, setLocalAuthToken } from '../lib/api.ts';
+import { AppFooter } from './AppFooter.tsx';
 import { AdminUser } from '../types.ts';
 
 interface AdminLoginProps {
@@ -93,7 +94,7 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
           <form onSubmit={handleCredentialSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-medium text-zinc-700 mb-1">
-                Usuario Administrador
+                Usuario o correo
               </label>
               <input
                 type="text"
@@ -101,7 +102,7 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Ej. admin_seimco"
+                placeholder="Ej. admin o nombre@empresa.cl"
                 className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
               />
             </div>
@@ -159,7 +160,7 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
                 ? 'Verificando...'
                 : setupMode
                   ? 'Crear Administrador Maestro y Entrar'
-                  : 'Ingresar con Usuario y Contraseña'}
+                  : 'Ingresar'}
             </button>
           </form>
 
@@ -178,6 +179,7 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
           )}
         </div>
       </div>
+      <AppFooter tone="dark" className="mt-6 max-w-md" />
     </div>
   );
 }
