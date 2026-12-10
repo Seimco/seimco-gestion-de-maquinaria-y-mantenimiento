@@ -73,13 +73,13 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
         <div className="absolute inset-x-0 top-0 h-1 bg-red-700" />
 
         <div className="relative h-full flex flex-col justify-between p-6 pb-12 sm:p-8 sm:pb-14 lg:p-12 text-white">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-red-700 shadow-lg shadow-red-950/40 flex items-center justify-center">
-              <Wrench className="w-5 h-5" />
+          <div className="flex items-center gap-3.5 lg:gap-4">
+            <div className="w-12 h-12 lg:w-16 lg:h-16 rounded-xl bg-red-700 shadow-lg shadow-red-950/40 flex items-center justify-center">
+              <Wrench className="w-6 h-6 lg:w-8 lg:h-8" />
             </div>
             <div>
-              <div className="font-display font-extrabold text-xl tracking-wide leading-none">SEIMCO</div>
-              <div className="text-[11px] text-zinc-300 mt-1 tracking-wide uppercase">Engineer Group</div>
+              <div className="font-display font-extrabold text-[1.75rem] lg:text-4xl tracking-wide leading-none">SEIMCO</div>
+              <div className="text-xs lg:text-sm text-zinc-300 mt-1.5 tracking-[0.2em] uppercase">Engineer Group</div>
             </div>
           </div>
 
