@@ -608,8 +608,10 @@ app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
     ) {
       return res.status(400).json({ error: 'Ingrese usuario válido, correo y nombre completo.' });
     }
-    const passwordHash =
-      typeof password === 'string' && password.length >= 6 ? hashPassword(password) : null;
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    }
+    const passwordHash = hashPassword(password);
     const created = await createAdminUser({
       username,
       email,

@@ -2083,7 +2083,7 @@ export function AdminDashboard({
                     Administradores Autorizados
                   </h2>
                   <p className="text-xs text-zinc-600 mt-0.5">
-                    Agregue cuentas con usuario/contraseña o correos Google autorizados para operar el panel maestro.
+                    Agregue cuentas con usuario y contraseña para operar el panel maestro.
                   </p>
                 </div>
 
@@ -2097,7 +2097,7 @@ export function AdminDashboard({
                         </div>
                       </div>
                       <span className="font-mono text-[11px] text-zinc-600 shrink-0">
-                        {u.hasPassword ? 'Clave + Google' : 'Google'}
+                        {u.hasPassword ? 'Usuario y clave' : 'Sin clave'}
                       </span>
                     </div>
                   ))}
@@ -2129,14 +2129,16 @@ export function AdminDashboard({
                     <input
                       type="email"
                       required
-                      placeholder="Correo (habilita Google)"
+                      placeholder="Correo"
                       value={newAdminForm.email}
                       onChange={(e) => setNewAdminForm({ ...newAdminForm, email: e.target.value })}
                       className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
                     />
                     <input
                       type="password"
-                      placeholder="Contraseña (opcional, mín. 6)"
+                      required
+                      minLength={6}
+                      placeholder="Contraseña (mín. 6)"
                       value={newAdminForm.password}
                       onChange={(e) =>
                         setNewAdminForm({ ...newAdminForm, password: e.target.value })

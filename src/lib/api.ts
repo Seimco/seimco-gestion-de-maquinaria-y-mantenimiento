@@ -1,40 +1,33 @@
-import { auth } from './firebase.ts';
+// Admin session token (signed by the server, valid 12 h). Kept in localStorage
+// so a page reload does not log the administrator out.
+const STORAGE_KEY = 'seimco_admin_token';
 
-type TokenMode = 'none' | 'local' | 'firebase';
+function readStoredToken(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
-let inMemoryLocalToken: string | null = null;
-let currentMode: TokenMode = 'none';
+let inMemoryLocalToken: string | null = readStoredToken();
+
+export function hasStoredAuthToken(): boolean {
+  return Boolean(inMemoryLocalToken);
+}
 
 export function setLocalAuthToken(token: string | null) {
   inMemoryLocalToken = token;
-  currentMode = token ? 'local' : 'none';
-}
-
-export function setFirebaseAuthMode(active: boolean) {
-  if (active) {
-    inMemoryLocalToken = null;
-    currentMode = 'firebase';
-  } else if (currentMode === 'firebase') {
-    currentMode = 'none';
+  try {
+    if (token) localStorage.setItem(STORAGE_KEY, token);
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // storage unavailable (private mode): keep the token in memory only
   }
 }
 
 export function clearAllAuthTokens() {
-  inMemoryLocalToken = null;
-  currentMode = 'none';
-}
-
-async function getBearerToken(): Promise<string | null> {
-  if (currentMode === 'local' && inMemoryLocalToken) {
-    return inMemoryLocalToken;
-  }
-  if (currentMode === 'firebase' && auth.currentUser) {
-    return await auth.currentUser.getIdToken();
-  }
-  if (auth.currentUser) {
-    return await auth.currentUser.getIdToken();
-  }
-  return inMemoryLocalToken;
+  setLocalAuthToken(null);
 }
 
 export async function apiRequest<T>(
@@ -49,11 +42,8 @@ export async function apiRequest<T>(
     'Content-Type': 'application/json',
   };
 
-  if (options.requireAuth !== false) {
-    const token = await getBearerToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+  if (options.requireAuth !== false && inMemoryLocalToken) {
+    headers['Authorization'] = `Bearer ${inMemoryLocalToken}`;
   }
 
   const res = await fetch(path, {

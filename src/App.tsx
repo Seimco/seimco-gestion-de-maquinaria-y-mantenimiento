@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AdminLogin } from './components/AdminLogin.tsx';
 import { PublicEquipmentSheet } from './components/PublicEquipmentSheet.tsx';
 import {
   apiRequest,
   clearAllAuthTokens,
-  setFirebaseAuthMode,
+  hasStoredAuthToken,
 } from './lib/api.ts';
-import { auth } from './lib/firebase.ts';
 import { AdminUser } from './types.ts';
 
 function extractQrTokenFromLocation(): string | null {
@@ -54,35 +52,32 @@ export default function App() {
       })
       .catch(() => {});
 
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (!active) return;
-      if (fbUser) {
-        setFirebaseAuthMode(true);
-        try {
-          const me = await apiRequest<{ user: AdminUser }>('/api/auth/me');
+    // Restore a saved admin session (token kept across page reloads)
+    if (hasStoredAuthToken()) {
+      apiRequest<{ user: AdminUser }>('/api/auth/me')
+        .then((me) => {
           if (active) setAdminUser(me.user);
-        } catch {
+        })
+        .catch(() => {
+          clearAllAuthTokens();
           if (active) setAdminUser(null);
-        }
-      }
-      if (active) setAuthReady(true);
-    });
+        })
+        .finally(() => {
+          if (active) setAuthReady(true);
+        });
+    } else {
+      setAuthReady(true);
+    }
 
     return () => {
       active = false;
-      unsubscribe();
     };
   }, [routeQrToken]);
 
-  async function handleLogout() {
+  function handleLogout() {
     clearAllAuthTokens();
     setAdminUser(null);
     setPreviewQrToken(null);
-    try {
-      await signOut(auth);
-    } catch {
-      // ignore if local session only
-    }
   }
 
   // 1. Direct Public QR Digital Sheet Route (/ficha/:qrToken) — strictly isolated & read-only
