@@ -148,14 +148,14 @@ export function EquipmentDetailDrawer({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 mt-auto">
+                <div className="flex flex-col gap-2 mt-auto">
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                    className={`flex w-full items-center justify-center px-2.5 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                   >
                     {statusMeta.label}
                   </span>
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold border rounded ${maintHealth.bgClass} ${maintHealth.textClass} ${maintHealth.borderClass}`}
+                    className={`flex w-full items-center justify-center px-2.5 py-1 text-xs font-semibold border rounded ${maintHealth.bgClass} ${maintHealth.textClass} ${maintHealth.borderClass}`}
                   >
                     {maintHealth.label}
                   </span>

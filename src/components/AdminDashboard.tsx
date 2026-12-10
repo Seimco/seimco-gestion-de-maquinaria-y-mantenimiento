@@ -128,6 +128,7 @@ export function AdminDashboard({
   const [clientFilter, setClientFilter] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [maintFilter, setMaintFilter] = useState<string>('ALL');
+  const [typeFilter, setTypeFilter] = useState<string>('ALL');
 
   // Modals & Drawers
   const [equipmentModalOpen, setEquipmentModalOpen] = useState(false);
@@ -435,7 +436,14 @@ export function AdminDashboard({
       PROXIMO: 1,
       VIGENTE: 2,
     };
-    return [...equipment].sort((a, b) => {
+    return equipment.filter((e) => {
+      if (clientFilter && e.clientId !== clientFilter) return false;
+      if (maintFilter !== 'ALL') {
+        const h = computeMaintenanceHealth(e.currentHourMeter, e.maintenance);
+        if (h.status !== maintFilter) return false;
+      }
+      return true;
+    }).sort((a, b) => {
       const ha = computeMaintenanceHealth(a.currentHourMeter, a.maintenance);
       const hb = computeMaintenanceHealth(b.currentHourMeter, b.maintenance);
       if (priority[ha.status] !== priority[hb.status]) {
@@ -443,13 +451,14 @@ export function AdminDashboard({
       }
       return ha.remainingHours - hb.remainingHours;
     });
-  }, [equipment]);
+  }, [equipment, clientFilter, maintFilter]);
 
   const filteredInterventions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return interventions.filter((row) => {
       const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
       if (clientFilter && eq?.clientId !== clientFilter) return false;
+      if (typeFilter !== 'ALL' && row.workType !== typeFilter) return false;
       if (!q) return true;
       return (
         row.folioNumber.toLowerCase().includes(q) ||
@@ -459,7 +468,7 @@ export function AdminDashboard({
         (eq?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [interventions, equipmentMap, clientFilter, searchQuery]);
+  }, [interventions, equipmentMap, clientFilter, typeFilter, searchQuery]);
 
   const kpis = useMemo(() => {
     let operativos = 0;
@@ -1936,6 +1945,19 @@ export function AdminDashboard({
                     ))}
                   </select>
 
+                  <select
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                    className={FILTER_SELECT}
+                  >
+                    <option value="ALL">TIPO</option>
+                    <option value="DIAGNOSTICO">Diagnóstico</option>
+                    <option value="REPARACION">Reparación</option>
+                    <option value="MANTENCION_PREVENTIVA">Preventiva</option>
+                    <option value="INSPECCION_TECNICA">Inspección</option>
+                    <option value="MANTENCION_CORRECTIVA">Correctiva</option>
+                  </select>
+
                   <div
                     className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0 col-span-2 justify-self-start"
                     role="group"
@@ -2004,12 +2026,13 @@ export function AdminDashboard({
                   <p className="text-sm text-zinc-600">
                     No se encontraron registros de intervención que coincidan con la búsqueda actual.
                   </p>
-                  {(searchQuery || clientFilter !== 0) && (
+                  {(searchQuery || clientFilter !== 0 || typeFilter !== 'ALL') && (
                     <button
                       type="button"
                       onClick={() => {
                         setSearchQuery('');
                         setClientFilter(0);
+                        setTypeFilter('ALL');
                       }}
                       className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
                     >
@@ -2285,6 +2308,32 @@ export function AdminDashboard({
                 <p className="text-xs text-zinc-600">
                   Equipos ordenados por urgencia de mantención preventiva (vencidos primero).
                 </p>
+                <div className="grid grid-cols-2 gap-2.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
+                  {clients.length > 1 && (
+                    <select
+                      value={clientFilter}
+                      onChange={(e) => setClientFilter(Number(e.target.value))}
+                      className={FILTER_SELECT}
+                    >
+                      <option value={0}>CLIENTES</option>
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    value={maintFilter}
+                    onChange={(e) => setMaintFilter(e.target.value)}
+                    className={FILTER_SELECT}
+                  >
+                    <option value="ALL">MANTENIMIENTO</option>
+                    <option value="VENCIDO">Vencido</option>
+                    <option value="PROXIMO">Próximo</option>
+                    <option value="VIGENTE">Vigente</option>
+                  </select>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -2297,10 +2346,17 @@ export function AdminDashboard({
                       <th className="py-3 px-4 text-right whitespace-nowrap">Intervalo</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Próximo Horómetro</th>
                       <th className="py-3 px-4 whitespace-nowrap">Restante / Estado</th>
-                      <th className="py-3 px-4 text-right">Configurar</th>
+                      <th className="py-3 px-4 text-right">Mantención</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 text-sm">
+                    {maintenanceSortedEquipment.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-10 px-4 text-center text-sm text-zinc-500">
+                          No hay equipos que coincidan con los filtros.
+                        </td>
+                      </tr>
+                    )}
                     {maintenanceSortedEquipment.map((eq) => {
                       const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
                       return (
@@ -2344,7 +2400,7 @@ export function AdminDashboard({
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg"
                             >
                               <Wrench className="w-3.5 h-3.5" />
-                              Configurar
+                              Mantención
                             </button>
                           </td>
                         </tr>
