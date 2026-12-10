@@ -170,8 +170,8 @@ const CLIENT_MANUAL: Block[] = [
       'Equipos y Flota: todos los equipos de tu empresa.',
       'Intervenciones: trabajos y mantenciones realizados por SEIMCO.',
       'Mantenciones: estado de la pauta preventiva de cada equipo.',
-      'Clientes: los datos de tu empresa y el informe completo de tus equipos.',
-      'Mi Perfil (tu nombre, abajo a la izquierda): tus datos de contacto y tu contraseña.',
+      'Mi Empresa: los datos de tu empresa, sus equipos y el informe completo de tu flota.',
+      'Mi Perfil (tu nombre, abajo a la izquierda): tus datos, tu contraseña y este manual.',
     ],
   },
 
@@ -213,7 +213,7 @@ const CLIENT_MANUAL: Block[] = [
     steps: [
       'Presiona el botón "Informe" en la ficha del equipo (historial completo) o en una intervención (informe de servicio).',
       'Revisa la vista previa y presiona "Descargar" para guardar el PDF.',
-      'Para un informe de toda tu flota: Clientes > tu empresa > "Informe", marca los equipos (o "Seleccionar todos") y luego "Ver informe".',
+      'Para un informe de toda tu flota: Mi Empresa > "Informe", marca los equipos (o "Seleccionar todos") y luego "Ver informe".',
     ],
   },
   {
@@ -223,7 +223,7 @@ const CLIENT_MANUAL: Block[] = [
   { h: '8. Mi Perfil' },
   {
     list: [
-      'Revisa y actualiza tu nombre, cargo y teléfono.',
+      'Mis Datos: revisa y actualiza tu nombre y el correo con el que ingresas.',
       '"Cambiar contraseña": crea una nueva cuando lo necesites.',
       '"Manual de uso": abre este documento cuando lo necesites.',
     ],

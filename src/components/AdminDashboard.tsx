@@ -704,7 +704,8 @@ export function AdminDashboard({
 
   // Reports and labels show the signed-in user as technical responsible
   const reportCompany = useMemo<CompanySettings | null>(() => {
-    if (!company || currentUser.id === 0) return company;
+    // Cliente is not a technician: its reports keep the company's saved responsible
+    if (!company || currentUser.id === 0 || readOnly) return company;
     return {
       ...company,
       companyRepresentativeName: company.representativeName,
@@ -713,7 +714,7 @@ export function AdminDashboard({
       phone: currentUser.phone || company.phone,
       email: currentUser.email,
     };
-  }, [company, currentUser]);
+  }, [company, currentUser, readOnly]);
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
@@ -1050,11 +1051,14 @@ export function AdminDashboard({
     );
   }
 
+  // Cliente sees its own company straight away (no client list)
+  const shownClientId = readOnly ? (clients[0]?.id ?? null) : selectedClientId;
+
   const navItems: { id: AdminTab; label: string; icon: typeof Truck }[] = [
     { id: 'equipment', label: 'Equipos y Flota', icon: Truck },
     { id: 'interventions', label: 'Intervenciones', icon: ClipboardList },
     { id: 'maintenance', label: 'Mantenciones', icon: Wrench },
-    { id: 'clients', label: 'Clientes', icon: Building2 },
+    { id: 'clients', label: readOnly ? 'Mi Empresa' : 'Clientes', icon: Building2 },
     { id: 'settings', label: 'Usuarios', icon: Settings },
   ].filter((n) => canManage || n.id !== 'settings') as { id: AdminTab; label: string; icon: typeof Truck }[];
 
@@ -1062,7 +1066,7 @@ export function AdminDashboard({
     equipment: 'Base de Datos General de Equipos',
     interventions: 'Registro de Intervenciones y Mantenimiento',
     maintenance: 'Control de Próximas Mantenciones',
-    clients: 'Administración de Clientes y Empresas',
+    clients: readOnly ? 'Mi Empresa' : 'Administración de Clientes y Empresas',
     settings: 'Usuarios y Accesos',
     profile: 'Mi Perfil',
   };
@@ -1382,6 +1386,7 @@ export function AdminDashboard({
                   <select
                     value={clientFilter}
                     onChange={(e) => setClientFilter(Number(e.target.value))}
+                    hidden={clients.length <= 1}
                     className={FILTER_SELECT}
                   >
                     <option value={0}>CLIENTES</option>
@@ -2025,6 +2030,7 @@ export function AdminDashboard({
                   <select
                     value={clientFilter}
                     onChange={(e) => setClientFilter(Number(e.target.value))}
+                    hidden={clients.length <= 1}
                     className={FILTER_SELECT}
                   >
                     <option value={0}>CLIENTES</option>
@@ -2503,8 +2509,8 @@ export function AdminDashboard({
           )}
 
           {/* TAB 4: CLIENTS */}
-          {activeTab === 'clients' && selectedClientId !== null && (() => {
-            const c = clients.find((x) => x.id === selectedClientId);
+          {activeTab === 'clients' && shownClientId !== null && (() => {
+            const c = clients.find((x) => x.id === shownClientId);
             if (!c) return null;
             const clientEquipment = sortedEquipment.filter((e) => e.clientId === c.id);
             return (
@@ -2512,6 +2518,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={closeClient}
+                  hidden={readOnly}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-50"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -2640,7 +2647,7 @@ export function AdminDashboard({
             );
           })()}
 
-          {activeTab === 'clients' && selectedClientId === null && (
+          {activeTab === 'clients' && shownClientId === null && (
             <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {clients.map((c) => {
                 const countEq = equipment.filter((e) => e.clientId === c.id).length;
@@ -2759,10 +2766,14 @@ export function AdminDashboard({
               {/* Company identity: Admin & Manager edit, Team reads */}
               <form onSubmit={handleSaveCompanySettings} className="p-6 space-y-4 border-b lg:border-b-0 border-zinc-200 flex flex-col">
                 <div>
-                  <h3 className="text-sm font-bold text-zinc-950">Empresa Administradora (Etiquetas QR y Reportes)</h3>
+                  <h3 className="text-sm font-bold text-zinc-950">
+                    {readOnly ? 'Empresa de Servicio Técnico' : 'Empresa Administradora (Etiquetas QR y Reportes)'}
+                  </h3>
                   <p className="text-xs text-zinc-600 mt-0.5">
-                    Aparecen en las etiquetas QR, las fichas digitales y los informes PDF.
-                    {!canManage && ' Solo un Admin o Manager puede modificarlos.'}
+                    {readOnly
+                      ? 'Empresa que atiende tus equipos y emite los informes técnicos.'
+                      : 'Aparecen en las etiquetas QR, las fichas digitales y los informes PDF.'}
+                    {!canManage && !readOnly && ' Solo un Admin o Manager puede modificarlos.'}
                   </p>
                 </div>
                 {settingsSavedMsg && (
@@ -2820,9 +2831,11 @@ export function AdminDashboard({
               {/* Technical responsible = signed-in user */}
               <div className="p-6 space-y-4">
                 <div>
-                  <h3 className="text-sm font-bold text-zinc-950">Responsable Técnico</h3>
+                  <h3 className="text-sm font-bold text-zinc-950">{readOnly ? 'Mis Datos' : 'Responsable Técnico'}</h3>
                   <p className="text-xs text-zinc-600 mt-0.5">
-                    Tus datos. Aparecen como responsable en los informes PDF y etiquetas que generes.
+                    {readOnly
+                      ? 'Tu nombre y el correo con el que ingresas al sistema.'
+                      : 'Tus datos. Aparecen como responsable en los informes PDF y etiquetas que generes.'}
                   </p>
                 </div>
                 {currentUser.id === 0 ? (
@@ -2850,7 +2863,7 @@ export function AdminDashboard({
                           className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                         />
                       </div>
-                      <div>
+                      <div hidden={readOnly}>
                         <label className="block text-xs font-medium text-zinc-700 mb-1">Cargo / Especialidad</label>
                         <input
                           type="text"
@@ -2860,7 +2873,7 @@ export function AdminDashboard({
                           className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                         />
                       </div>
-                      <div>
+                      <div hidden={readOnly}>
                         <label className="block text-xs font-medium text-zinc-700 mb-1">Teléfono</label>
                         <input
                           type="tel"
