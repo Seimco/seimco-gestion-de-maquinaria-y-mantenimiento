@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { showPdfPreview } from './pdfPreview.ts';
 import {
   CompanySettings,
   InterventionRecord,
@@ -270,7 +271,11 @@ export async function buildEquipmentHistoryPdfDoc(payload: EquipmentPdfPayload):
 
 export async function downloadEquipmentHistoryPdf(payload: EquipmentPdfPayload): Promise<void> {
   const doc = await buildEquipmentHistoryPdfDoc(payload);
-  doc.save(`Historial-${payload.internalCode}.pdf`);
+  showPdfPreview({
+    title: `Historial del equipo ${payload.internalCode}`,
+    filename: `Historial-${payload.internalCode}.pdf`,
+    doc,
+  });
 }
 
 export interface ServiceReportPdfPayload {
@@ -537,5 +542,9 @@ export async function buildServiceReportPdfDoc(payload: ServiceReportPdfPayload)
 
 export async function downloadServiceReportPdf(payload: ServiceReportPdfPayload): Promise<void> {
   const doc = await buildServiceReportPdfDoc(payload);
-  doc.save(`Informe-Servicio-${payload.intervention.folioNumber}-${payload.equipment.internalCode}.pdf`);
+  showPdfPreview({
+    title: `Informe de servicio · Folio ${payload.intervention.folioNumber}`,
+    filename: `Informe-Servicio-${payload.intervention.folioNumber}-${payload.equipment.internalCode}.pdf`,
+    doc,
+  });
 }

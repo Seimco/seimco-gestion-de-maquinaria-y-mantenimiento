@@ -1,4 +1,12 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FormEvent,
+  MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeft,
   Building2,
@@ -167,6 +175,13 @@ export function AdminDashboard({
     password: '',
   });
   const [savingUser, setSavingUser] = useState(false);
+  const [userAction, setUserAction] = useState<{ type: 'password' | 'delete'; user: AdminUser } | null>(null);
+  const [userActionPassword, setUserActionPassword] = useState('');
+  const [userActionBusy, setUserActionBusy] = useState(false);
+  const [userActionError, setUserActionError] = useState('');
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Delete confirmation inline state (avoid window.confirm/alert)
   const [confirmDeleteEquip, setConfirmDeleteEquip] = useState<EquipmentFull | null>(null);
@@ -176,8 +191,8 @@ export function AdminDashboard({
   const [deletingIntervention, setDeletingIntervention] = useState(false);
   const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
-  const [actionMenu, setActionMenu] = useState<{ id: number; top: number; right: number; up: boolean } | null>(null);
-  const actionMenuId = actionMenu?.id ?? null;
+  const [actionMenu, setActionMenu] = useState<{ key: string; top: number; right: number; up: boolean } | null>(null);
+  const actionMenuKey = actionMenu?.key ?? null;
 
   // Pull-to-refresh (touch screens): drag down from the top of the page to reload data
   const [pullDistance, setPullDistance] = useState(0);
@@ -310,7 +325,7 @@ export function AdminDashboard({
 
   // Close the row action menu when clicking anywhere else
   useEffect(() => {
-    if (actionMenuId === null) return;
+    if (actionMenuKey === null) return;
     const close = () => setActionMenu(null);
     window.addEventListener('click', close);
     window.addEventListener('scroll', close, true);
@@ -320,7 +335,7 @@ export function AdminDashboard({
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
     };
-  }, [actionMenuId]);
+  }, [actionMenuKey]);
 
   useEffect(() => {
     if (activeTab === 'settings') {
@@ -595,6 +610,157 @@ export function AdminDashboard({
     } finally {
       setSavingUser(false);
     }
+  }
+
+  async function handleToggleUserActive(u: AdminUser) {
+    setBannerError('');
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: { isActive: !(u.isActive ?? true) },
+      });
+      await loadAdminUsers();
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo actualizar el administrador.');
+    }
+  }
+
+  async function handleConfirmUserAction(e: FormEvent) {
+    e.preventDefault();
+    if (!userAction) return;
+    setUserActionBusy(true);
+    setUserActionError('');
+    try {
+      if (userAction.type === 'delete') {
+        await apiRequest(`/api/admin/users/${userAction.user.id}`, { method: 'DELETE' });
+      } else {
+        await apiRequest(`/api/admin/users/${userAction.user.id}`, {
+          method: 'PATCH',
+          body: { password: userActionPassword },
+        });
+      }
+      setUserAction(null);
+      setUserActionPassword('');
+      await loadAdminUsers();
+    } catch (err: any) {
+      setUserActionError(err.message || 'No se pudo completar la acción.');
+    } finally {
+      setUserActionBusy(false);
+    }
+  }
+
+  async function handleChangeOwnPassword(e: FormEvent) {
+    e.preventDefault();
+    setPwMsg(null);
+    if (pwForm.next !== pwForm.confirm) {
+      setPwMsg({ ok: false, text: 'La nueva contraseña y su confirmación no coinciden.' });
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: { currentPassword: pwForm.current, newPassword: pwForm.next },
+      });
+      setPwForm({ current: '', next: '', confirm: '' });
+      setPwMsg({ ok: true, text: 'Contraseña actualizada.' });
+    } catch (err: any) {
+      setPwMsg({ ok: false, text: err.message || 'No se pudo cambiar la contraseña.' });
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
+  function toggleActionMenu(e: ReactMouseEvent<HTMLButtonElement>, key: string) {
+    e.stopPropagation();
+    if (actionMenuKey === key) {
+      setActionMenu(null);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const up = window.innerHeight - r.bottom < 200;
+    setActionMenu({ key, top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
+  }
+
+  function previewServiceReport(row: InterventionRecord, eq: EquipmentFull) {
+    downloadServiceReportPdf({
+      intervention: row,
+      equipment: {
+        internalCode: eq.internalCode,
+        name: eq.name,
+        clientName: eq.client?.name || 'Cliente',
+        clientTaxId: eq.client?.taxId,
+        brand: eq.brand,
+        model: eq.model,
+        serialNumber: eq.serialNumber,
+      },
+      company,
+    });
+  }
+
+  function renderInterventionMenu(row: InterventionRecord, eq: EquipmentFull | undefined) {
+    const key = `int-${row.id}`;
+    const open = actionMenuKey === key;
+    return (
+      <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={(e) => toggleActionMenu(e, key)}
+          className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+          title="Más acciones"
+          aria-label="Más acciones"
+        >
+          <MoreHorizontal className="w-5 h-5" />
+        </button>
+        {open && actionMenu && (
+          <div
+            style={{
+              top: actionMenu.top,
+              right: actionMenu.right,
+              transform: actionMenu.up ? 'translateY(-100%)' : undefined,
+            }}
+            className="fixed z-40 w-56 bg-white border border-zinc-200 rounded-lg shadow-lg py-1 text-left text-sm"
+          >
+            {eq && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  previewServiceReport(row, eq);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
+              >
+                <FileDown className="w-4 h-4 text-zinc-500" />
+                Informe PDF
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActionMenu(null);
+                setEditingIntervention(row);
+                setInterventionModalOpen(true);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
+            >
+              <Pencil className="w-4 h-4 text-zinc-500" />
+              Editar intervención
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionMenu(null);
+                setConfirmDeleteIntervention(row);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 text-red-700 border-t border-zinc-100"
+            >
+              <Trash2 className="w-4 h-4" />
+              Eliminar intervención
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   const navItems: { id: AdminTab; label: string; icon: typeof Truck }[] = [
@@ -1039,7 +1205,7 @@ export function AdminDashboard({
                           item.currentHourMeter,
                           item.maintenance
                         );
-                        const menuOpen = actionMenuId === item.id;
+                        const menuOpen = actionMenuKey === `eq-${item.id}`;
                         return (
                           <tr
                             key={item.id}
@@ -1154,7 +1320,7 @@ export function AdminDashboard({
                                     const r = e.currentTarget.getBoundingClientRect();
                                     const up = window.innerHeight - r.bottom < 200;
                                     setActionMenu({
-                                      id: item.id,
+                                      key: `eq-${item.id}`,
                                       top: up ? r.top - 4 : r.bottom + 4,
                                       right: window.innerWidth - r.right,
                                       up,
@@ -1628,18 +1794,18 @@ export function AdminDashboard({
                   )}
                 </div>
               ) : interventionViewMode === 'list' ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto lg:overflow-visible">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-600">
-                        <th className="py-3 px-4 whitespace-nowrap">Fecha</th>
-                        <th className="py-3 px-4 whitespace-nowrap">Folio</th>
-                        <th className="py-3 px-4">Equipo</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro</th>
-                        <th className="py-3 px-4 whitespace-nowrap">Tipo</th>
-                        <th className="py-3 px-4">Detalle</th>
-                        <th className="py-3 px-4">Resultado</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">Acciones</th>
+                        <th className="py-3 pl-4 pr-3 whitespace-nowrap">Fecha / Folio</th>
+                        <th className="py-3 px-3">Equipo</th>
+                        <th className="py-3 px-3 whitespace-nowrap hidden sm:table-cell">Tipo</th>
+                        <th className="py-3 px-3 hidden md:table-cell">Detalle</th>
+                        <th className="py-3 px-3 hidden lg:table-cell">Resultado</th>
+                        <th className="py-3 px-2 w-10">
+                          <span className="sr-only">Acciones</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 text-sm">
@@ -1648,31 +1814,43 @@ export function AdminDashboard({
                         const typeMeta = WORK_TYPE_META[row.workType];
                         const photoCount = row.photos?.length || 0;
                         return (
-                          <tr key={row.id} className="hover:bg-zinc-50/70 align-top">
-                            <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">
-                              {formatDateDisplay(row.interventionDate)}
+                          <tr
+                            key={row.id}
+                            onClick={() => eq && setDrawerEquipmentId(eq.id)}
+                            className={`align-top transition-colors ${eq ? 'cursor-pointer hover:bg-zinc-50' : ''}`}
+                            title={eq ? 'Ver equipo' : undefined}
+                          >
+                            <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+                              <div className="font-mono text-xs text-zinc-600">
+                                {formatDateDisplay(row.interventionDate)}
+                              </div>
+                              <div className="font-mono text-xs font-bold text-zinc-950">
+                                {row.folioNumber}
+                              </div>
                             </td>
-                            <td className="py-3 px-4 font-mono text-xs font-bold whitespace-nowrap">
-                              {row.folioNumber}
-                            </td>
-                            <td className="py-3 px-4 text-xs">
+                            <td className="py-3 px-3 text-xs">
                               <div className="font-mono font-bold text-red-700">
                                 {eq?.internalCode || '—'}
                               </div>
                               <div className="font-medium text-zinc-900">{eq?.name || 'Equipo'}</div>
+                              <div className="font-mono text-zinc-500 tabular-nums">
+                                {formatHourMeter(row.hourMeter)} h
+                              </div>
+                              <span
+                                className={`sm:hidden inline-block mt-1 px-2 py-0.5 text-[11px] font-semibold rounded ${typeMeta.bgClass} ${typeMeta.textClass}`}
+                              >
+                                {typeMeta.shortLabel}
+                              </span>
                             </td>
-                            <td className="py-3 px-4 font-mono text-xs text-right tabular-nums whitespace-nowrap">
-                              {formatHourMeter(row.hourMeter)} h
-                            </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
+                            <td className="py-3 px-3 whitespace-nowrap hidden sm:table-cell">
                               <span
                                 className={`inline-block px-2 py-0.5 text-xs font-semibold rounded ${typeMeta.bgClass} ${typeMeta.textClass}`}
                               >
                                 {typeMeta.shortLabel}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-xs text-zinc-800 max-w-md">
-                              <div>{row.description}</div>
+                            <td className="py-3 px-3 text-xs text-zinc-800 hidden md:table-cell">
+                              <div className="line-clamp-2">{row.description}</div>
                               {photoCount > 0 && (
                                 <div className="inline-flex items-center gap-1 text-[11px] font-medium text-red-700 mt-1">
                                   <Camera className="w-3 h-3" />
@@ -1680,61 +1858,13 @@ export function AdminDashboard({
                                 </div>
                               )}
                             </td>
-                            <td className="py-3 px-4 text-xs text-zinc-700">
-                              <div className="font-medium text-zinc-900">{row.finalResult}</div>
+                            <td className="py-3 px-3 text-xs text-zinc-700 hidden lg:table-cell">
+                              <div className="font-medium text-zinc-900 line-clamp-2">{row.finalResult}</div>
                               <div className="text-zinc-500">
                                 {OPERATIONAL_STATUS_META[row.finalEquipmentStatus]?.shortLabel}
                               </div>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                {eq && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      downloadServiceReportPdf({
-                                        intervention: row,
-                                        equipment: {
-                                          internalCode: eq.internalCode,
-                                          name: eq.name,
-                                          clientName: eq.client?.name || 'Cliente',
-                                          clientTaxId: eq.client?.taxId,
-                                          brand: eq.brand,
-                                          model: eq.model,
-                                          serialNumber: eq.serialNumber,
-                                        },
-                                        company,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded"
-                                    title="Generar Informe de Servicio PDF"
-                                  >
-                                    <FileDown className="w-3.5 h-3.5" />
-                                    Informe PDF
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteIntervention(row)}
-                                  className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
-                                  title="Eliminar registro de intervención"
-                                  aria-label="Eliminar registro de intervención"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingIntervention(row);
-                                    setInterventionModalOpen(true);
-                                  }}
-                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                  title="Editar intervención"
-                                >
-                                  <Pencil className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </td>
+                            <td className="py-3 px-2 text-right">{renderInterventionMenu(row, eq)}</td>
                           </tr>
                         );
                       })}
@@ -1750,7 +1880,10 @@ export function AdminDashboard({
                     return (
                       <article
                         key={row.id}
-                        className="bg-white border border-zinc-200 rounded-xl p-4 flex flex-col justify-between gap-3 hover:border-zinc-300 transition-colors"
+                        onClick={() => eq && setDrawerEquipmentId(eq.id)}
+                        className={`bg-white border border-zinc-200 rounded-xl p-4 flex flex-col justify-between gap-3 transition-all ${
+                          eq ? 'cursor-pointer hover:border-red-300 hover:shadow-md' : ''
+                        }`}
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2 text-xs">
@@ -1764,18 +1897,14 @@ export function AdminDashboard({
                           </div>
 
                           <div className="flex items-baseline justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => eq && setDrawerEquipmentId(eq.id)}
-                              className="text-left min-w-0 group"
-                            >
+                            <div className="text-left min-w-0">
                               <span className="font-mono font-bold text-xs text-red-700 mr-1.5">
                                 {eq?.internalCode || '—'}
                               </span>
-                              <span className="font-semibold text-sm text-zinc-950 group-hover:text-red-700 truncate">
+                              <span className="font-semibold text-sm text-zinc-950 truncate">
                                 {eq?.name || 'Equipo'}
                               </span>
-                            </button>
+                            </div>
                             <span className="font-mono text-xs font-semibold text-zinc-700 tabular-nums shrink-0">
                               {formatHourMeter(row.hourMeter)} h
                             </span>
@@ -1800,55 +1929,8 @@ export function AdminDashboard({
                           </div>
 
                           <div className="flex items-center justify-between gap-2">
-                            {eq ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  downloadServiceReportPdf({
-                                    intervention: row,
-                                    equipment: {
-                                      internalCode: eq.internalCode,
-                                      name: eq.name,
-                                      clientName: eq.client?.name || 'Cliente',
-                                      clientTaxId: eq.client?.taxId,
-                                      brand: eq.brand,
-                                      model: eq.model,
-                                      serialNumber: eq.serialNumber,
-                                    },
-                                    company,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded whitespace-nowrap"
-                                title="Generar Informe de Servicio PDF"
-                              >
-                                <FileDown className="w-3.5 h-3.5" />
-                                Informe PDF
-                              </button>
-                            ) : (
-                              <span />
-                            )}
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteIntervention(row)}
-                                className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
-                                title="Eliminar registro de intervención"
-                                aria-label="Eliminar registro de intervención"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingIntervention(row);
-                                  setInterventionModalOpen(true);
-                                }}
-                                className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                title="Editar intervención"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </button>
-                            </div>
+                            <span className="text-[11px] font-medium text-zinc-500">Ver equipo</span>
+                            {renderInterventionMenu(row, eq)}
                           </div>
                         </div>
                       </article>
@@ -1915,7 +1997,10 @@ export function AdminDashboard({
                             return (
                               <article
                                 key={row.id}
-                                className="bg-white border border-zinc-200 rounded-lg p-3 space-y-2"
+                                onClick={() => eq && setDrawerEquipmentId(eq.id)}
+                                className={`bg-white border border-zinc-200 rounded-lg p-3 space-y-2 transition-all ${
+                                  eq ? 'cursor-pointer hover:border-red-300 hover:shadow-md' : ''
+                                }`}
                               >
                                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
                                   <span>{formatDateDisplay(row.interventionDate)}</span>
@@ -1925,21 +2010,17 @@ export function AdminDashboard({
                                 </div>
 
                                 <div>
-                                  <button
-                                    type="button"
-                                    onClick={() => eq && setDrawerEquipmentId(eq.id)}
-                                    className="text-left block w-full group"
-                                  >
+                                  <div className="text-left block w-full">
                                     <div className="font-mono font-bold text-xs text-red-700">
                                       {eq?.internalCode || '—'} ·{' '}
                                       <span className="text-zinc-600 tabular-nums">
                                         {formatHourMeter(row.hourMeter)} h
                                       </span>
                                     </div>
-                                    <div className="font-semibold text-xs text-zinc-950 group-hover:text-red-700 truncate">
+                                    <div className="font-semibold text-xs text-zinc-950 truncate">
                                       {eq?.name || 'Equipo'}
                                     </div>
-                                  </button>
+                                  </div>
                                 </div>
 
                                 <p className="text-xs text-zinc-700 line-clamp-3 leading-snug">
@@ -1958,56 +2039,8 @@ export function AdminDashboard({
                                   )}
                                 </div>
 
-                                <div className="flex items-center justify-between gap-1 pt-1">
-                                  {eq ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        downloadServiceReportPdf({
-                                          intervention: row,
-                                          equipment: {
-                                            internalCode: eq.internalCode,
-                                            name: eq.name,
-                                            clientName: eq.client?.name || 'Cliente',
-                                            clientTaxId: eq.client?.taxId,
-                                            brand: eq.brand,
-                                            model: eq.model,
-                                            serialNumber: eq.serialNumber,
-                                          },
-                                          company,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded whitespace-nowrap"
-                                      title="Generar Informe de Servicio PDF"
-                                    >
-                                      <FileDown className="w-3 h-3" />
-                                      Informe PDF
-                                    </button>
-                                  ) : (
-                                    <span />
-                                  )}
-                                  <div className="inline-flex items-center gap-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteIntervention(row)}
-                                      className="p-1 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
-                                      title="Eliminar registro de intervención"
-                                      aria-label="Eliminar registro de intervención"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingIntervention(row);
-                                        setInterventionModalOpen(true);
-                                      }}
-                                      className="p-1 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                      title="Editar intervención"
-                                    >
-                                      <Pencil className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
+                                <div className="flex items-center justify-end pt-1">
+                                  {renderInterventionMenu(row, eq)}
                                 </div>
                               </article>
                             );
@@ -2316,6 +2349,67 @@ export function AdminDashboard({
                     <dd className="text-zinc-900 truncate">{company?.companyName || '—'}</dd>
                   </div>
                 </dl>
+                <div className="pt-4 border-t border-zinc-100 space-y-3">
+                  <h3 className="text-sm font-bold text-zinc-950">Cambiar contraseña</h3>
+                  {currentUser.id === 0 ? (
+                    <p className="text-xs text-zinc-600 leading-relaxed">
+                      Está usando la <strong>cuenta maestra</strong>, cuyo código está guardado en el servidor y no se
+                      cambia desde aquí. Para tener una contraseña propia, cree su cuenta personal en{' '}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('settings')}
+                        className="font-semibold text-red-700 underline"
+                      >
+                        Administradores
+                      </button>{' '}
+                      y entre con ella.
+                    </p>
+                  ) : (
+                    <form onSubmit={handleChangeOwnPassword} className="space-y-2.5">
+                      <input
+                        type="password"
+                        required
+                        autoComplete="current-password"
+                        placeholder="Contraseña actual"
+                        value={pwForm.current}
+                        onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Nueva contraseña (mín. 6)"
+                        value={pwForm.next}
+                        onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Repetir nueva contraseña"
+                        value={pwForm.confirm}
+                        onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                      {pwMsg && (
+                        <div className={`text-xs ${pwMsg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                          {pwMsg.text}
+                        </div>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={pwSaving}
+                        className="w-full py-2 text-sm font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
+                      >
+                        {pwSaving ? 'Guardando...' : 'Cambiar contraseña'}
+                      </button>
+                    </form>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={onLogout}
@@ -2450,90 +2544,200 @@ export function AdminDashboard({
           )}
 
           {activeTab === 'settings' && (
-            <div className="max-w-2xl">
-              <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
-                <div>
-                  <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
-                    <Users className="w-4 h-4 text-red-700" />
-                    Administradores Autorizados
-                  </h2>
-                  <p className="text-xs text-zinc-600 mt-0.5">
-                    Agregue cuentas con usuario y contraseña para operar el panel maestro.
-                  </p>
-                </div>
+            <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
+              <div>
+                <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-red-700" />
+                  Administradores Autorizados
+                </h2>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Cada persona entra con su propio usuario y contraseña. Desactive o elimine una cuenta para quitarle el acceso.
+                </p>
+              </div>
 
-                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-lg">
-                  {adminUsers.map((u) => (
-                    <div key={u.id} className="p-3 flex items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-zinc-900 truncate">{u.fullName}</div>
-                        <div className="text-zinc-500 truncate">
-                          @{u.username} · {u.email}
+              <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-lg">
+                {adminUsers.length === 0 && (
+                  <div className="p-4 text-sm text-zinc-500">
+                    Aún no hay administradores personales. Agregue el primero abajo.
+                  </div>
+                )}
+                {adminUsers.map((u) => {
+                  const active = u.isActive ?? true;
+                  const isMe = u.id === currentUser.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4"
+                    >
+                      <div className="min-w-0 flex items-center gap-3">
+                        <span
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                            active ? 'bg-red-50 text-red-700' : 'bg-zinc-100 text-zinc-400'
+                          }`}
+                        >
+                          <UserRound className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className={`text-sm font-semibold truncate ${active ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                            {u.fullName}
+                            {isMe && <span className="ml-1.5 text-xs font-medium text-zinc-500">(tú)</span>}
+                          </div>
+                          <div className="text-xs text-zinc-500 truncate">
+                            @{u.username} · {u.email}
+                          </div>
                         </div>
                       </div>
-                      <span className="font-mono text-[11px] text-zinc-600 shrink-0">
-                        {u.hasPassword ? 'Usuario y clave' : 'Sin clave'}
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
+                        <span
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                            active
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-zinc-100 text-zinc-600 border-zinc-200'
+                          }`}
+                        >
+                          {active ? 'Activo' : 'Inactivo'}
+                        </span>
+                        {!isMe && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleUserActive(u)}
+                              className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                            >
+                              {active ? 'Desactivar' : 'Activar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUserAction({ type: 'password', user: u });
+                                setUserActionPassword('');
+                                setUserActionError('');
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                            >
+                              Cambiar clave
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUserAction({ type: 'delete', user: u });
+                                setUserActionError('');
+                              }}
+                              className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                              title="Eliminar administrador"
+                              aria-label="Eliminar administrador"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
+              </div>
 
-                <form onSubmit={handleCreateAdminUser} className="space-y-3 pt-2 border-t border-zinc-200">
-                  <div className="text-xs font-semibold text-zinc-900">Agregar nuevo administrador</div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      required
-                      placeholder="Usuario"
-                      value={newAdminForm.username}
-                      onChange={(e) =>
-                        setNewAdminForm({ ...newAdminForm, username: e.target.value })
-                      }
-                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
-                    />
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nombre completo"
-                      value={newAdminForm.fullName}
-                      onChange={(e) =>
-                        setNewAdminForm({ ...newAdminForm, fullName: e.target.value })
-                      }
-                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
-                    />
-                    <input
-                      type="email"
-                      required
-                      placeholder="Correo"
-                      value={newAdminForm.email}
-                      onChange={(e) => setNewAdminForm({ ...newAdminForm, email: e.target.value })}
-                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      placeholder="Contraseña (mín. 6)"
-                      value={newAdminForm.password}
-                      onChange={(e) =>
-                        setNewAdminForm({ ...newAdminForm, password: e.target.value })
-                      }
-                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
-                    />
-                  </div>
+              <form onSubmit={handleCreateAdminUser} className="space-y-3 pt-4 border-t border-zinc-200">
+                <div className="text-sm font-semibold text-zinc-900">Agregar nuevo administrador</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Usuario"
+                    value={newAdminForm.username}
+                    onChange={(e) => setNewAdminForm({ ...newAdminForm, username: e.target.value })}
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nombre completo"
+                    value={newAdminForm.fullName}
+                    onChange={(e) => setNewAdminForm({ ...newAdminForm, fullName: e.target.value })}
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type="email"
+                    required
+                    placeholder="Correo"
+                    value={newAdminForm.email}
+                    onChange={(e) => setNewAdminForm({ ...newAdminForm, email: e.target.value })}
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="Contraseña (mín. 6)"
+                    value={newAdminForm.password}
+                    onChange={(e) => setNewAdminForm({ ...newAdminForm, password: e.target.value })}
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={savingUser}
-                    className="w-full py-2 text-xs font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
+                    className="px-5 py-2 text-sm font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
                   >
                     {savingUser ? 'Creando...' : 'Agregar administrador'}
                   </button>
-                </form>
-              </section>
-            </div>
+                </div>
+              </form>
+            </section>
           )}
         </main>
       </div>
+
+      {/* Admin user: reset password / delete */}
+      {userAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleConfirmUserAction}
+            className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl shadow-2xl p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-zinc-950">
+                {userAction.type === 'delete' ? 'Eliminar administrador' : 'Cambiar contraseña'}
+              </h3>
+              <p className="text-sm text-zinc-600 mt-1">
+                {userAction.type === 'delete'
+                  ? `${userAction.user.fullName} (@${userAction.user.username}) perderá el acceso de forma permanente.`
+                  : `Nueva contraseña para ${userAction.user.fullName} (@${userAction.user.username}).`}
+              </p>
+            </div>
+            {userAction.type === 'password' && (
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoFocus
+                placeholder="Nueva contraseña (mín. 6)"
+                value={userActionPassword}
+                onChange={(e) => setUserActionPassword(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+              />
+            )}
+            {userActionError && <div className="text-xs text-red-700">{userActionError}</div>}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUserAction(null)}
+                className="px-4 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={userActionBusy}
+                className="px-4 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+              >
+                {userActionBusy ? 'Guardando...' : userAction.type === 'delete' ? 'Eliminar' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Equipment Create/Edit Modal */}
       {equipmentModalOpen && (

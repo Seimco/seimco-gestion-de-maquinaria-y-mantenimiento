@@ -9,6 +9,7 @@ import {
   createClient,
   createEquipmentWithPlanAndQr,
   createIntervention,
+  deleteAdminUser,
   deleteClient,
   deleteEquipment,
   deleteIntervention,
@@ -17,11 +18,13 @@ import {
   getAuthSetupStatus,
   getCompanySettings,
   getPublicEquipmentByQrToken,
+  getUserById,
   getUserByUsername,
   listClients,
   listInterventionsByEquipment,
   listRecentInterventions,
   listUsers,
+  updateAdminUser,
   updateClient,
   updateCompanySettings,
   updateEquipmentAndPlan,
@@ -621,6 +624,73 @@ app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
     return res.status(201).json(created);
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al crear administrador.' });
+  }
+});
+
+// Activate / deactivate another administrator, or reset their password
+app.patch('/api/admin/users/:id', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Administrador inválido.' });
+    }
+    const { isActive, password } = req.body || {};
+    if (typeof isActive === 'boolean' && !isActive && req.adminUser?.id === id) {
+      return res.status(400).json({ error: 'No puede desactivar su propia cuenta.' });
+    }
+    if (password !== undefined && (typeof password !== 'string' || password.length < 6)) {
+      return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    }
+    const updated = await updateAdminUser(id, {
+      isActive: typeof isActive === 'boolean' ? isActive : undefined,
+      passwordHash: typeof password === 'string' ? hashPassword(password) : undefined,
+    });
+    if (!updated) return res.status(404).json({ error: 'Administrador no encontrado.' });
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al actualizar administrador.' });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Administrador inválido.' });
+    }
+    if (req.adminUser?.id === id) {
+      return res.status(400).json({ error: 'No puede eliminar su propia cuenta.' });
+    }
+    const ok = await deleteAdminUser(id);
+    if (!ok) return res.status(404).json({ error: 'Administrador no encontrado.' });
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar administrador.' });
+  }
+});
+
+// Change own password (personal accounts; the master account uses ADMIN_PASSCODE)
+app.post('/api/auth/change-password', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const me = req.adminUser;
+    if (!me || me.id === 0) {
+      return res.status(400).json({
+        error: 'La cuenta maestra usa el código configurado en el servidor y no se cambia desde aquí.',
+      });
+    }
+    const { currentPassword, newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+    }
+    const user = await getUserById(me.id);
+    if (!user || !user.passwordHash || typeof currentPassword !== 'string' ||
+        !verifyPassword(currentPassword, user.passwordHash)) {
+      return res.status(400).json({ error: 'La contraseña actual no es correcta.' });
+    }
+    await updateAdminUser(me.id, { passwordHash: hashPassword(newPassword) });
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cambiar la contraseña.' });
   }
 });
 

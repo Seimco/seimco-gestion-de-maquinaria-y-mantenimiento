@@ -420,6 +420,33 @@ export async function createAdminUser(params: {
   }
 }
 
+export async function updateAdminUser(
+  id: number,
+  patch: { isActive?: boolean; passwordHash?: string }
+) {
+  try {
+    const values: Partial<typeof usuarios.$inferInsert> = {};
+    if (typeof patch.isActive === 'boolean') values.isActive = patch.isActive;
+    if (patch.passwordHash) values.passwordHash = patch.passwordHash;
+    if (Object.keys(values).length === 0) return null;
+    const [updated] = await db.update(usuarios).set(values).where(eq(usuarios.id, id)).returning();
+    return updated || null;
+  } catch (error) {
+    console.error('Failed to update admin user:', error);
+    throw new Error('No se pudo actualizar el administrador.', { cause: error });
+  }
+}
+
+export async function deleteAdminUser(id: number) {
+  try {
+    const rows = await db.delete(usuarios).where(eq(usuarios.id, id)).returning({ id: usuarios.id });
+    return rows.length > 0;
+  } catch (error) {
+    console.error('Failed to delete admin user:', error);
+    throw new Error('No se pudo eliminar el administrador.', { cause: error });
+  }
+}
+
 // ---------- Clients ----------
 
 export async function listClients() {
