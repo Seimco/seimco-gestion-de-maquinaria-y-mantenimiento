@@ -94,6 +94,10 @@ interface AdminDashboardProps {
   onPreviewPublicSheet: (qrToken: string) => void;
 }
 
+/** Shared look for every filter dropdown: same size and style as the view switcher (Lista / Iconos / ...). */
+const FILTER_SELECT =
+  'h-10 w-full sm:w-40 pl-2.5 pr-6 text-xs font-medium sm:font-semibold text-zinc-700 bg-zinc-100 border border-zinc-200 rounded-lg cursor-pointer hover:bg-zinc-200/60 focus:outline-none focus:border-red-600';
+
 export function AdminDashboard({
   currentUser,
   onUserUpdated,
@@ -1284,13 +1288,13 @@ export function AdminDashboard({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
                   <select
                     value={clientFilter}
                     onChange={(e) => setClientFilter(Number(e.target.value))}
-                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                    className={FILTER_SELECT}
                   >
-                    <option value={0}>Todos los clientes</option>
+                    <option value={0}>CLIENTES</option>
                     {clients.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1301,9 +1305,9 @@ export function AdminDashboard({
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                    className={FILTER_SELECT}
                   >
-                    <option value="ALL">Todos los estados</option>
+                    <option value="ALL">ESTADO</option>
                     <option value="OPERATIVO">Operativo</option>
                     <option value="OPERATIVO_CON_OBSERVACIONES">Operativo c/ obs.</option>
                     <option value="EN_MANTENIMIENTO">En mantenimiento</option>
@@ -1313,16 +1317,16 @@ export function AdminDashboard({
                   <select
                     value={maintFilter}
                     onChange={(e) => setMaintFilter(e.target.value)}
-                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                    className={`${FILTER_SELECT} col-span-2`}
                   >
-                    <option value="ALL">Toda mantención</option>
+                    <option value="ALL">MANTENCIÓN</option>
                     <option value="VENCIDO">Mant. vencida</option>
                     <option value="PROXIMO">Mant. próxima</option>
                     <option value="VIGENTE">Mant. vigente</option>
                   </select>
 
                   <div
-                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0"
+                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0 col-span-2 justify-self-start"
                     role="group"
                     aria-label="Modalidad de visualización de equipos"
                   >
@@ -1918,13 +1922,13 @@ export function AdminDashboard({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
                   <select
                     value={clientFilter}
                     onChange={(e) => setClientFilter(Number(e.target.value))}
-                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                    className={FILTER_SELECT}
                   >
-                    <option value={0}>Todos los clientes</option>
+                    <option value={0}>CLIENTES</option>
                     {clients.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1933,7 +1937,7 @@ export function AdminDashboard({
                   </select>
 
                   <div
-                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0"
+                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0 col-span-2 justify-self-start"
                     role="group"
                     aria-label="Modalidad de visualización de intervenciones"
                   >
