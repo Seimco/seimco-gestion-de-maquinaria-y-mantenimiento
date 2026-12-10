@@ -49,6 +49,7 @@ const MANUAL: Block[] = [
   {
     steps: [
       'Para crear un equipo presiona "Nuevo equipo", completa cliente, código interno, nombre, marca y modelo, agrega una foto y guarda.',
+      'Usa el buscador y los filtros CLIENTES, ESTADO y MANTENCIÓN para encontrar equipos rápidamente.',
       'Toca cualquier fila de la tabla para abrir la ficha del equipo.',
       'En el botón de tres puntos (...) de cada fila encontrarás: Registrar intervención, Código QR y etiqueta, Editar equipo y Eliminar equipo.',
     ],
@@ -67,7 +68,7 @@ const MANUAL: Block[] = [
     ],
   },
   {
-    p: 'Toca una intervención para abrir el equipo. Con el botón de tres puntos (...) puedes generar el Informe PDF, editar o eliminar la intervención.',
+    p: 'Usa el buscador y los filtros CLIENTES y TIPO (Diagnóstico, Reparación, Preventiva, Inspección o Correctiva) para encontrar un trabajo. Toca una intervención para abrir el equipo. Con el botón de tres puntos (...) puedes generar el Informe PDF, editar o eliminar la intervención.',
   },
 
   { h: '6. Mantenciones' },
@@ -78,7 +79,10 @@ const MANUAL: Block[] = [
       'Mantenimiento vencido: ya pasó el horómetro programado; agenda la mantención.',
     ],
   },
-  { p: 'Para ajustar el intervalo o la próxima mantención usa "Pauta mantención" en la ficha del equipo.' },
+  {
+    p: 'Los equipos aparecen ordenados por urgencia, con los vencidos primero. Con el filtro MANTENIMIENTO puedes ver solo los vencidos, próximos o vigentes. Si tienes acceso a varios clientes, también aparece el filtro CLIENTES.',
+  },
+  { p: 'Para ajustar el intervalo o la próxima mantención usa el botón "Mantención" de cada fila, o "Pauta mantención" en la ficha del equipo.' },
 
   { h: '7. Clientes e informe por cliente' },
   {
