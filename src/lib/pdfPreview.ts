@@ -4,6 +4,8 @@ export interface PdfPreviewRequest {
   title: string;
   filename: string;
   doc: jsPDF;
+  /** When present, "Descargar" asks for PDF or Word and uses this for the .docx. */
+  word?: { filename: string; build: () => Promise<Blob> };
 }
 
 type Listener = (req: PdfPreviewRequest) => void;

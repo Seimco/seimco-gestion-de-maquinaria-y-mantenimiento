@@ -228,7 +228,7 @@ export function InterventionModal({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              {generatingPdf ? 'GENERANDO INFORME...' : 'GENERAR INFORME DE SERVICIO (PDF)'}
+              {generatingPdf ? 'Generando...' : 'Informe'}
             </button>
             <button
               type="button"
@@ -586,7 +586,7 @@ export function InterventionModal({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-zinc-900 text-zinc-900 rounded-lg hover:bg-zinc-100 whitespace-nowrap shrink-0"
                 >
                   <FileDown className="w-4 h-4" />
-                  {generatingPdf ? 'GENERANDO...' : 'GENERAR INFORME DE SERVICIO (PDF)'}
+                  {generatingPdf ? 'Generando...' : 'Informe'}
                 </button>
               )}
             </div>

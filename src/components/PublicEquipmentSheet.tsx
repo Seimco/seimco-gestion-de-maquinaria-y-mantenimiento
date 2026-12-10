@@ -269,7 +269,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50 transition-colors whitespace-nowrap"
                 >
                   <FileDown className="w-4 h-4 shrink-0" />
-                  {downloadingHistory ? 'GENERANDO PDF...' : 'Descargar historial PDF'}
+                  {downloadingHistory ? 'Generando...' : 'Informe'}
                 </button>
               </div>
             </div>
@@ -447,10 +447,10 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                               onClick={() => handleDownloadFolioPdf(row)}
                               disabled={downloadingFolioId !== null}
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-red-700 rounded hover:bg-red-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                              title={`Descargar informe técnico PDF del folio ${row.folioNumber}`}
+                              title={`Informe técnico del folio ${row.folioNumber} (PDF o Word)`}
                             >
                               <FileDown className="w-3.5 h-3.5" />
-                              {isRowDownloading ? '...' : 'PDF'}
+                              {isRowDownloading ? '...' : 'Informe'}
                             </button>
                           </div>
                         </td>

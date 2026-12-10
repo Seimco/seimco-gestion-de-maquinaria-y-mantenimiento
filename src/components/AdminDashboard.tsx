@@ -955,7 +955,7 @@ export function AdminDashboard({
                 className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
               >
                 <FileDown className="w-4 h-4 text-zinc-500" />
-                Informe PDF
+                Informe
               </button>
             )}
             <button
@@ -2445,11 +2445,10 @@ export function AdminDashboard({
                           setClientReport({ clientId: c.id, selected: clientEquipment.map((e) => e.id) });
                         }}
                         className="inline-flex items-center gap-1.5 mr-1 px-3 py-1.5 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-40"
-                        title="Descargar informe completo del cliente"
+                        title="Informe completo del cliente (PDF o Word)"
                       >
                         <FileDown className="w-4 h-4" />
-                        <span className="hidden sm:inline">Descargar informe</span>
-                        <span className="sm:hidden">Informe</span>
+                        Informe
                       </button>
                       <button
                         type="button"

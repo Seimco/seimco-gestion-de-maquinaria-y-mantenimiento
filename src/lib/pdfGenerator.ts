@@ -13,7 +13,7 @@ import {
   formatHourMeter,
 } from '../types.ts';
 
-async function loadImageAsJpegDataUrl(
+export async function loadImageAsJpegDataUrl(
   src?: string | null
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (!src) return null;
@@ -337,6 +337,10 @@ export async function downloadEquipmentHistoryPdf(payload: EquipmentPdfPayload):
     title: `Historial del equipo ${payload.internalCode}`,
     filename: `Historial-${payload.internalCode}.pdf`,
     doc,
+    word: {
+      filename: `Historial-${payload.internalCode}.docx`,
+      build: async () => (await import('./wordGenerator.ts')).buildEquipmentHistoryDocx(payload),
+    },
   });
 }
 
@@ -614,6 +618,10 @@ export async function downloadServiceReportPdf(payload: ServiceReportPdfPayload)
     title: `Informe de servicio · Folio ${payload.intervention.folioNumber}`,
     filename: `Informe-Servicio-${payload.intervention.folioNumber}-${payload.equipment.internalCode}.pdf`,
     doc,
+    word: {
+      filename: `Informe-Servicio-${payload.intervention.folioNumber}-${payload.equipment.internalCode}.docx`,
+      build: async () => (await import('./wordGenerator.ts')).buildServiceReportDocx(payload),
+    },
   });
 }
 
@@ -825,5 +833,9 @@ export async function downloadClientReportPdf(payload: ClientReportPdfPayload): 
     title: `Informe del cliente ${payload.client.name}`,
     filename: `Informe-${safe || 'cliente'}.pdf`,
     doc,
+    word: {
+      filename: `Informe-${safe || 'cliente'}.docx`,
+      build: async () => (await import('./wordGenerator.ts')).buildClientReportDocx(payload),
+    },
   });
 }

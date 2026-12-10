@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileText, Loader2, X } from 'lucide-react';
+import { Download, FileText, FileType, Loader2, X } from 'lucide-react';
 import { onPdfPreview, PdfPreviewRequest } from '../lib/pdfPreview.ts';
 
 /**
@@ -11,8 +11,45 @@ export function PdfPreviewHost() {
   const [request, setRequest] = useState<PdfPreviewRequest | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const pagesRef = useRef<HTMLDivElement>(null);
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const [wordStatus, setWordStatus] = useState<'idle' | 'building' | 'error'>('idle');
 
-  useEffect(() => onPdfPreview((req) => setRequest(req)), []);
+  useEffect(
+    () =>
+      onPdfPreview((req) => {
+        setChooserOpen(false);
+        setWordStatus('idle');
+        setRequest(req);
+      }),
+    []
+  );
+
+  function downloadPdf() {
+    if (!request) return;
+    request.doc.save(request.filename);
+    setChooserOpen(false);
+  }
+
+  async function downloadWord() {
+    if (!request?.word) return;
+    setWordStatus('building');
+    try {
+      const blob = await request.word.build();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = request.word.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setWordStatus('idle');
+      setChooserOpen(false);
+    } catch (err) {
+      console.error('Word export failed', err);
+      setWordStatus('error');
+    }
+  }
 
   useEffect(() => {
     if (!request) return;
@@ -58,11 +95,13 @@ export function PdfPreviewHost() {
   useEffect(() => {
     if (!request) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRequest(null);
+      if (e.key !== 'Escape') return;
+      if (chooserOpen) setChooserOpen(false);
+      else setRequest(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [request]);
+  }, [request, chooserOpen]);
 
   if (!request) return null;
 
@@ -77,7 +116,7 @@ export function PdfPreviewHost() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => request.doc.save(request.filename)}
+              onClick={() => (request.word ? setChooserOpen(true) : downloadPdf())}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800"
             >
               <Download className="w-4 h-4" />
@@ -109,6 +148,74 @@ export function PdfPreviewHost() {
           <div ref={pagesRef} className="space-y-4" />
         </div>
       </div>
+
+      {chooserOpen && request.word && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
+          onClick={() => wordStatus !== 'building' && setChooserOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="download-format-title"
+            className="w-full sm:max-w-sm bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="download-format-title" className="text-base font-bold text-zinc-950">
+                  Descargar informe
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">¿En qué formato lo quieres?</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChooserOpen(false)}
+                disabled={wordStatus === 'building'}
+                className="p-1.5 -m-1 text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg disabled:opacity-40"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={downloadPdf}
+                disabled={wordStatus === 'building'}
+                className="flex flex-col items-center gap-2 p-4 border border-zinc-200 rounded-xl hover:border-red-300 hover:bg-red-50/50 transition-colors disabled:opacity-40"
+              >
+                <span className="w-11 h-11 rounded-lg bg-red-700 text-white flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </span>
+                <span className="text-sm font-semibold text-zinc-900">PDF</span>
+                <span className="text-[11px] text-zinc-500 leading-tight text-center">Listo para enviar o imprimir</span>
+              </button>
+              <button
+                type="button"
+                onClick={downloadWord}
+                disabled={wordStatus === 'building'}
+                className="flex flex-col items-center gap-2 p-4 border border-zinc-200 rounded-xl hover:border-blue-300 hover:bg-blue-50/50 transition-colors disabled:opacity-60"
+              >
+                <span className="w-11 h-11 rounded-lg bg-blue-700 text-white flex items-center justify-center">
+                  {wordStatus === 'building' ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileType className="w-5 h-5" />}
+                </span>
+                <span className="text-sm font-semibold text-zinc-900">Word</span>
+                <span className="text-[11px] text-zinc-500 leading-tight text-center">
+                  {wordStatus === 'building' ? 'Generando...' : 'Editable (.docx)'}
+                </span>
+              </button>
+            </div>
+
+            {wordStatus === 'error' && (
+              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
+                No se pudo generar el Word. Intenta de nuevo o descarga el PDF.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

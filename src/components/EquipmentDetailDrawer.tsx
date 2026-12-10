@@ -242,7 +242,7 @@ export function EquipmentDetailDrawer({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <FileDown className="w-3.5 h-3.5" />
-                {exportingHistory ? 'Generando...' : loading ? 'Cargando historial...' : 'DESCARGAR HISTORIAL DEL EQUIPO (PDF)'}
+                {exportingHistory ? 'Generando...' : loading ? 'Cargando...' : 'Informe'}
               </button>
             </div>
 
@@ -306,10 +306,10 @@ export function EquipmentDetailDrawer({
                               });
                             }}
                             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-zinc-300 text-zinc-800 rounded hover:bg-zinc-100 whitespace-nowrap"
-                            title="Generar Informe de Servicio PDF"
+                            title="Informe de servicio (PDF o Word)"
                           >
                             <FileDown className="w-3 h-3" />
-                            Informe PDF
+                            Informe
                           </button>
                         </div>
                       </div>
