@@ -4,11 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// Identifies each build; the app compares it with /version.json to offer "Actualizar"
+const BUILD_ID = new Date().toISOString();
+
 export default defineConfig(() => {
   return {
+    define: {
+      __BUILD_ID__: JSON.stringify(BUILD_ID),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'emit-version-json',
+        apply: 'build',
+        generateBundle() {
+          this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

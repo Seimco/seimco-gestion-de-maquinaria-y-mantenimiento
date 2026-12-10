@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AppFooter } from './AppFooter.tsx';
+import { ImageLightbox, LightboxImage } from './ImageLightbox.tsx';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -31,6 +32,7 @@ interface PublicEquipmentSheetProps {
 }
 
 export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipmentSheetProps) {
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
   const [data, setData] = useState<PublicEquipmentSheetData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -203,12 +205,19 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
           <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
             <div className="md:col-span-5 bg-zinc-100 aspect-4/3 md:aspect-auto md:min-h-[260px] flex items-center justify-center overflow-hidden">
               {equipment.photoUrl ? (
-                <img loading="lazy" decoding="async"
-                  src={equipment.photoUrl}
-                  alt={equipment.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+                <button
+                  type="button"
+                  onClick={() => setLightbox({ images: [{ src: equipment.photoUrl!, caption: equipment.name }], index: 0 })}
+                  className="w-full h-full cursor-zoom-in"
+                  aria-label="Ver foto en grande"
+                >
+                  <img loading="lazy" decoding="async"
+                    src={equipment.photoUrl}
+                    alt={equipment.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </button>
               ) : (
                 <div className="p-8 text-center text-zinc-400 text-sm">
                   Sin fotografía registrada
@@ -607,9 +616,20 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {detailIntervention.photos.map((ph, i) => (
-                      <div
+                      <button
+                        type="button"
                         key={ph.id || i}
-                        className="border border-zinc-200 rounded-lg overflow-hidden bg-zinc-50"
+                        onClick={() =>
+                          setLightbox({
+                            images: detailIntervention.photos!.map((p, n) => ({
+                              src: p.imageData,
+                              caption: p.caption || `Evidencia ${n + 1}`,
+                            })),
+                            index: i,
+                          })
+                        }
+                        className="block w-full text-left border border-zinc-200 rounded-lg overflow-hidden bg-zinc-50 cursor-zoom-in hover:ring-2 hover:ring-red-600/40 transition"
+                        aria-label={`Ver evidencia ${i + 1} en grande`}
                       >
                         <img loading="lazy" decoding="async"
                           src={ph.imageData}
@@ -620,7 +640,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                         {ph.caption && (
                           <div className="px-2.5 py-1.5 text-xs text-zinc-600">{ph.caption}</div>
                         )}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -628,6 +648,14 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
             </div>
           </div>
         </div>
+      )}
+      {lightbox && (
+        <ImageLightbox
+          images={lightbox.images}
+          index={lightbox.index}
+          onIndexChange={(index) => setLightbox({ ...lightbox, index })}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </div>
   );

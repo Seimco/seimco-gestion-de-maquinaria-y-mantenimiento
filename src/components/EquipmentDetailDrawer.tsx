@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Camera, ClipboardPlus, FileDown, QrCode, Wrench, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
+import { ImageLightbox, LightboxImage } from './ImageLightbox.tsx';
 import {
   CompanySettings,
   EquipmentFull,
@@ -34,6 +35,7 @@ export function EquipmentDetailDrawer({
   readOnly = false,
   onOpenMaintenanceModal,
 }: EquipmentDetailDrawerProps) {
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
   const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [exportingHistory, setExportingHistory] = useState(false);
@@ -112,12 +114,19 @@ export function EquipmentDetailDrawer({
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="w-full sm:w-64 h-52 sm:h-48 shrink-0 bg-zinc-100 border border-zinc-200 rounded-lg overflow-hidden flex items-center justify-center">
                 {equipment.photoUrl ? (
-                  <img loading="lazy" decoding="async"
-                    src={equipment.photoUrl}
-                    alt={equipment.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ images: [{ src: equipment.photoUrl!, caption: equipment.name }], index: 0 })}
+                    className="w-full h-full cursor-zoom-in"
+                    aria-label="Ver foto en grande"
+                  >
+                    <img loading="lazy" decoding="async"
+                      src={equipment.photoUrl}
+                      alt={equipment.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
                 ) : (
                   <span className="text-xs text-zinc-500">Sin fotografía</span>
                 )}
@@ -324,16 +333,27 @@ export function EquipmentDetailDrawer({
                       {item.photos && item.photos.length > 0 && (
                         <div className="flex flex-wrap gap-2 pt-1">
                           {item.photos.map((ph, i) => (
-                            <div
+                            <button
+                              type="button"
                               key={ph.id || i}
-                              className="w-20 h-16 rounded border border-zinc-200 overflow-hidden bg-zinc-100"
+                              onClick={() =>
+                                setLightbox({
+                                  images: item.photos!.map((p, n) => ({
+                                    src: p.imageData,
+                                    caption: p.caption || `Folio ${item.folioNumber} · Foto ${n + 1}`,
+                                  })),
+                                  index: i,
+                                })
+                              }
+                              className="w-20 h-16 rounded border border-zinc-200 overflow-hidden bg-zinc-100 cursor-zoom-in hover:ring-2 hover:ring-red-600/40 transition"
+                              aria-label={`Ver foto ${i + 1} en grande`}
                             >
                               <img loading="lazy" decoding="async"
                                 src={ph.imageData}
                                 alt={ph.caption || `Foto ${i + 1}`}
                                 className="w-full h-full object-cover"
                               />
-                            </div>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -372,6 +392,14 @@ export function EquipmentDetailDrawer({
           </div>
         </div>
       </div>
+      {lightbox && (
+        <ImageLightbox
+          images={lightbox.images}
+          index={lightbox.index}
+          onIndexChange={(index) => setLightbox({ ...lightbox, index })}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </div>
   );
 }
