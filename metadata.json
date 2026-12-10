@@ -1,0 +1,6 @@
+{
+  "name": "SEIMCO Gestión de Maquinaria y Mantenimiento",
+  "description": "Plataforma centralizada de gestión de maquinaria pesada, horómetros, historial de intervenciones y fichas digitales permanentes con código QR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

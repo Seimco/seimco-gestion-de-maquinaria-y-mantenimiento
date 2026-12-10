@@ -1,0 +1,653 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  claimFirstLocalAdmin,
+  createAdminUser,
+  createClient,
+  createEquipmentWithPlanAndQr,
+  createIntervention,
+  deleteClient,
+  deleteEquipment,
+  deleteIntervention,
+  ensureSeeded,
+  getAllEquipmentFull,
+  getAuthSetupStatus,
+  getCompanySettings,
+  getPublicEquipmentByQrToken,
+  getUserByUsername,
+  listClients,
+  listInterventionsByEquipment,
+  listRecentInterventions,
+  listUsers,
+  updateClient,
+  updateCompanySettings,
+  updateEquipmentAndPlan,
+  updateEquipmentTelemetry,
+  updateIntervention,
+  updateMaintenancePlan,
+} from './src/db/repository.ts';
+import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
+import { AuthRequest, requireAdminAuth } from './src/middleware/auth.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+app.use(express.json({ limit: '15mb' }));
+
+// ---------- Public Read-Only QR Endpoint (Zero navigation leakage) ----------
+app.get('/api/public/qr/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length > 80) {
+      return res.status(400).json({ error: 'Código QR inválido.' });
+    }
+    const sheet = await getPublicEquipmentByQrToken(token);
+    if (!sheet) {
+      return res.status(404).json({ error: 'Ficha de equipo no encontrada para este código QR.' });
+    }
+    return res.json(sheet);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar ficha pública.' });
+  }
+});
+
+// ---------- Authentication Endpoints ----------
+app.get('/api/auth/status', async (_req, res) => {
+  try {
+    await ensureSeeded();
+    const status = await getAuthSetupStatus();
+    return res.json(status);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al consultar autenticación.' });
+  }
+});
+
+app.post('/api/auth/claim-admin', async (req, res) => {
+  try {
+    const { username, email, fullName, password } = req.body || {};
+    if (
+      typeof username !== 'string' ||
+      typeof email !== 'string' ||
+      typeof fullName !== 'string' ||
+      typeof password !== 'string' ||
+      username.trim().length < 3 ||
+      password.length < 6
+    ) {
+      return res.status(400).json({
+        error: 'Ingrese usuario (mín. 3 caracteres), correo, nombre completo y contraseña (mín. 6 caracteres).',
+      });
+    }
+
+    const status = await getAuthSetupStatus();
+    if (!status.needsFirstRunSetup) {
+      return res.status(409).json({
+        error: 'El acceso de administrador inicial ya fue configurado.',
+      });
+    }
+
+    const passwordHash = hashPassword(password);
+    const created = await claimFirstLocalAdmin({
+      username,
+      email,
+      fullName,
+      passwordHash,
+    });
+
+    if (!created) {
+      return res.status(409).json({
+        error: 'El acceso de administrador inicial ya fue configurado.',
+      });
+    }
+
+    const token = signSessionToken({
+      userId: created.id,
+      username: created.username,
+      email: created.email,
+      fullName: created.fullName,
+      role: created.role,
+    });
+
+    return res.status(201).json({
+      token,
+      user: {
+        id: created.id,
+        username: created.username,
+        email: created.email,
+        fullName: created.fullName,
+        role: created.role,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al registrar administrador.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+      return res.status(400).json({ error: 'Ingrese usuario y contraseña.' });
+    }
+
+    // Check env passcode override if configured
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    if (envPasscode && username.trim().toLowerCase() === 'admin') {
+      const a = Buffer.from(password);
+      const b = Buffer.from(envPasscode);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        const token = signSessionToken({
+          userId: 0,
+          username: 'admin',
+          email: process.env.ADMIN_EMAIL || 'admin@seimco.local',
+          fullName: 'Administrador Maestro',
+          role: 'admin',
+        });
+        return res.json({
+          token,
+          user: {
+            id: 0,
+            username: 'admin',
+            email: process.env.ADMIN_EMAIL || 'admin@seimco.local',
+            fullName: 'Administrador Maestro',
+            role: 'admin',
+          },
+        });
+      }
+    }
+
+    const user = await getUserByUsername(username);
+    if (!user || !user.passwordHash || !user.isActive || user.role !== 'admin') {
+      return res.status(401).json({ error: 'Credenciales inválidas.' });
+    }
+
+    const valid = verifyPassword(password, user.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Credenciales inválidas.' });
+    }
+
+    const token = signSessionToken({
+      userId: user.id,
+      username: user.username,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+    });
+
+    return res.json({
+      token,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al iniciar sesión.' });
+  }
+});
+
+app.get('/api/auth/me', requireAdminAuth, (req: AuthRequest, res) => {
+  return res.json({ user: req.adminUser });
+});
+
+// ---------- Protected Admin Dashboard & Master Data ----------
+app.get('/api/admin/dashboard', requireAdminAuth, async (_req, res) => {
+  try {
+    const [equipmentList, clientsList, recentInterventions, companySettings] = await Promise.all([
+      getAllEquipmentFull(),
+      listClients(),
+      listRecentInterventions(),
+      getCompanySettings(),
+    ]);
+    return res.json({
+      equipment: equipmentList,
+      clients: clientsList,
+      interventions: recentInterventions,
+      company: companySettings,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar panel administrativo.' });
+  }
+});
+
+// Clients CRUD
+app.get('/api/admin/clients', requireAdminAuth, async (_req, res) => {
+  try {
+    const rows = await listClients();
+    return res.json(rows);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al listar clientes.' });
+  }
+});
+
+app.post('/api/admin/clients', requireAdminAuth, async (req, res) => {
+  try {
+    const { name, taxId, contactName, contactEmail, contactPhone, address, notes } = req.body || {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'El nombre de la empresa cliente es obligatorio.' });
+    }
+    const created = await createClient({ name, taxId, contactName, contactEmail, contactPhone, address, notes });
+    return res.status(201).json(created);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al crear cliente.' });
+  }
+});
+
+app.put('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de cliente inválido.' });
+    }
+    const { name, taxId, contactName, contactEmail, contactPhone, address, notes } = req.body || {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'El nombre de la empresa cliente es obligatorio.' });
+    }
+    const updated = await updateClient(id, { name, taxId, contactName, contactEmail, contactPhone, address, notes });
+    if (!updated) {
+      return res.status(404).json({ error: 'Cliente no encontrado.' });
+    }
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al actualizar cliente.' });
+  }
+});
+
+app.delete('/api/admin/clients/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de cliente inválido.' });
+    }
+    const result = await deleteClient(id);
+    if (!result.deleted) {
+      if (result.reason === 'HAS_EQUIPMENT') {
+        return res.status(409).json({
+          error: 'No es posible eliminar este cliente porque tiene equipos asignados.',
+        });
+      }
+      return res.status(404).json({ error: 'Cliente no encontrado.' });
+    }
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar cliente.' });
+  }
+});
+
+// Equipment CRUD
+app.get('/api/admin/equipment', requireAdminAuth, async (_req, res) => {
+  try {
+    const rows = await getAllEquipmentFull();
+    return res.json(rows);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al listar equipos.' });
+  }
+});
+
+app.post('/api/admin/equipment', requireAdminAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (
+      !body.clientId ||
+      typeof body.internalCode !== 'string' ||
+      !body.internalCode.trim() ||
+      typeof body.name !== 'string' ||
+      !body.name.trim() ||
+      typeof body.brand !== 'string' ||
+      !body.brand.trim() ||
+      typeof body.model !== 'string' ||
+      !body.model.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Complete los campos obligatorios: cliente, código interno, nombre, marca y modelo.',
+      });
+    }
+    const created = await createEquipmentWithPlanAndQr({
+      clientId: Number(body.clientId),
+      internalCode: body.internalCode,
+      name: body.name,
+      category: body.category || 'Maquinaria Pesada',
+      brand: body.brand,
+      model: body.model,
+      serialNumber: body.serialNumber || 'S/N',
+      manufactureYear: body.manufactureYear ? Number(body.manufactureYear) : null,
+      photoUrl: body.photoUrl || '',
+      currentHourMeter: Number(body.currentHourMeter) || 0,
+      operationalStatus: body.operationalStatus || 'OPERATIVO',
+      lastMaintenanceDate: body.lastMaintenanceDate || '',
+      lastMaintenanceHours:
+        body.lastMaintenanceHours !== undefined ? Number(body.lastMaintenanceHours) : undefined,
+      intervalHours: body.intervalHours ? Number(body.intervalHours) : 250,
+      nextMaintenanceHours:
+        body.nextMaintenanceHours !== undefined ? Number(body.nextMaintenanceHours) : undefined,
+      isManualNextHours: Boolean(body.isManualNextHours),
+      estimatedNextDate: body.estimatedNextDate || '',
+      warningThresholdHours: body.warningThresholdHours ? Number(body.warningThresholdHours) : 30,
+    });
+    return res.status(201).json(created);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al crear equipo.' });
+  }
+});
+
+app.put('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de equipo inválido.' });
+    }
+    const body = req.body || {};
+    if (
+      !body.clientId ||
+      typeof body.internalCode !== 'string' ||
+      !body.internalCode.trim() ||
+      typeof body.name !== 'string' ||
+      !body.name.trim()
+    ) {
+      return res.status(400).json({ error: 'Complete cliente, código interno y nombre del equipo.' });
+    }
+    const updated = await updateEquipmentAndPlan(id, {
+      clientId: Number(body.clientId),
+      internalCode: body.internalCode,
+      name: body.name,
+      category: body.category || 'Maquinaria Pesada',
+      brand: body.brand || '',
+      model: body.model || '',
+      serialNumber: body.serialNumber || 'S/N',
+      manufactureYear: body.manufactureYear ? Number(body.manufactureYear) : null,
+      photoUrl: body.photoUrl || '',
+      currentHourMeter: Number(body.currentHourMeter) || 0,
+      operationalStatus: body.operationalStatus || 'OPERATIVO',
+      lastMaintenanceDate: body.lastMaintenanceDate || '',
+      lastMaintenanceHours:
+        body.lastMaintenanceHours !== undefined ? Number(body.lastMaintenanceHours) : 0,
+      intervalHours: body.intervalHours ? Number(body.intervalHours) : 250,
+      nextMaintenanceHours:
+        body.nextMaintenanceHours !== undefined ? Number(body.nextMaintenanceHours) : undefined,
+      isManualNextHours: Boolean(body.isManualNextHours),
+      estimatedNextDate: body.estimatedNextDate || '',
+      warningThresholdHours: body.warningThresholdHours ? Number(body.warningThresholdHours) : 30,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Equipo no encontrado.' });
+    }
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al actualizar equipo.' });
+  }
+});
+
+app.patch('/api/admin/equipment/:id/telemetry', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de equipo inválido.' });
+    }
+    const updated = await updateEquipmentTelemetry(id, {
+      currentHourMeter:
+        req.body?.currentHourMeter !== undefined ? Number(req.body.currentHourMeter) : undefined,
+      operationalStatus: req.body?.operationalStatus,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Equipo no encontrado.' });
+    }
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al actualizar horómetro.' });
+  }
+});
+
+app.delete('/api/admin/equipment/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de equipo inválido.' });
+    }
+    const deleted = await deleteEquipment(id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Equipo no encontrado.' });
+    }
+    return res.json({ ok: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar equipo.' });
+  }
+});
+
+// Maintenance plan update
+app.put('/api/admin/maintenance/:equipmentId', requireAdminAuth, async (req, res) => {
+  try {
+    const equipmentId = Number(req.params.equipmentId);
+    if (!Number.isInteger(equipmentId) || equipmentId <= 0) {
+      return res.status(400).json({ error: 'ID de equipo inválido.' });
+    }
+    const body = req.body || {};
+    const updated = await updateMaintenancePlan(equipmentId, {
+      lastMaintenanceDate: body.lastMaintenanceDate || '',
+      lastMaintenanceHours: Number(body.lastMaintenanceHours) || 0,
+      intervalHours: Number(body.intervalHours) || 250,
+      nextMaintenanceHours:
+        body.nextMaintenanceHours !== undefined ? Number(body.nextMaintenanceHours) : undefined,
+      isManualNextHours: Boolean(body.isManualNextHours),
+      estimatedNextDate: body.estimatedNextDate || '',
+      warningThresholdHours: Number(body.warningThresholdHours) || 30,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Plan de mantenimiento no encontrado.' });
+    }
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al actualizar mantenimiento.' });
+  }
+});
+
+// Interventions
+app.get('/api/admin/equipment/:id/interventions', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de equipo inválido.' });
+    }
+    const rows = await listInterventionsByEquipment(id);
+    return res.json(rows);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al obtener historial.' });
+  }
+});
+
+app.post('/api/admin/interventions', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body || {};
+    if (
+      !body.equipmentId ||
+      typeof body.interventionDate !== 'string' ||
+      typeof body.folioNumber !== 'string' ||
+      typeof body.description !== 'string' ||
+      typeof body.finalResult !== 'string' ||
+      !body.description.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Complete equipo, fecha, número de folio, descripción y resultado final.',
+      });
+    }
+    const created = await createIntervention({
+      equipmentId: Number(body.equipmentId),
+      interventionDate: body.interventionDate,
+      folioNumber: body.folioNumber,
+      hourMeter: Number(body.hourMeter) || 0,
+      workType: body.workType || 'MANTENCION_PREVENTIVA',
+      initialDiagnosis: body.initialDiagnosis || '',
+      faultDescription: body.faultDescription || '',
+      description: body.description,
+      partsUsed: body.partsUsed || '',
+      testsPerformed: body.testsPerformed || '',
+      finalResult: body.finalResult,
+      finalEquipmentStatus: body.finalEquipmentStatus || 'OPERATIVO',
+      observations: body.observations || '',
+      authorizedBy: typeof body.authorizedBy === 'string' ? body.authorizedBy : '',
+      photos: Array.isArray(body.photos) ? body.photos : [],
+      createdBy: req.adminUser?.fullName || 'Administrador',
+      syncEquipmentStatus: body.syncEquipmentStatus !== false,
+      updatePreventiveCycle: body.updatePreventiveCycle !== false,
+    });
+    if (!created) {
+      return res.status(404).json({ error: 'Equipo asociado no encontrado.' });
+    }
+    return res.status(201).json(created);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al registrar intervención.' });
+  }
+});
+
+app.put('/api/admin/interventions/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de intervención inválido.' });
+    }
+    const body = req.body || {};
+    const updated = await updateIntervention(id, {
+      interventionDate: body.interventionDate,
+      folioNumber: body.folioNumber,
+      hourMeter: Number(body.hourMeter) || 0,
+      workType: body.workType,
+      initialDiagnosis: body.initialDiagnosis || '',
+      faultDescription: body.faultDescription || '',
+      description: body.description,
+      partsUsed: body.partsUsed || '',
+      testsPerformed: body.testsPerformed || '',
+      finalResult: body.finalResult,
+      finalEquipmentStatus: body.finalEquipmentStatus,
+      observations: body.observations || '',
+      authorizedBy: typeof body.authorizedBy === 'string' ? body.authorizedBy : '',
+      photos: Array.isArray(body.photos) ? body.photos : undefined,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Intervención no encontrada.' });
+    }
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al editar intervención.' });
+  }
+});
+
+app.delete('/api/admin/interventions/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de intervención inválido.' });
+    }
+    const deleted = await deleteIntervention(id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Registro de intervención no encontrado.' });
+    }
+    return res.json({ ok: true, id: deleted.id, equipmentId: deleted.equipmentId });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar intervención.' });
+  }
+});
+
+// Company Settings
+app.get('/api/admin/settings', requireAdminAuth, async (_req, res) => {
+  try {
+    const settings = await getCompanySettings();
+    return res.json(settings);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar configuración.' });
+  }
+});
+
+app.put('/api/admin/settings', requireAdminAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (typeof body.companyName !== 'string' || !body.companyName.trim()) {
+      return res.status(400).json({ error: 'El nombre de la empresa es obligatorio.' });
+    }
+    const updated = await updateCompanySettings({
+      companyName: body.companyName,
+      legalName: body.legalName || body.companyName,
+      businessLine: body.businessLine || '',
+      representativeName: body.representativeName || '',
+      representativeTitle: body.representativeTitle || '',
+      phone: body.phone || '',
+      email: body.email || '',
+      address: body.address || '',
+    });
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al guardar configuración.' });
+  }
+});
+
+// Admin Users management
+app.get('/api/admin/users', requireAdminAuth, async (_req, res) => {
+  try {
+    const rows = await listUsers();
+    return res.json(rows);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al listar administradores.' });
+  }
+});
+
+app.post('/api/admin/users', requireAdminAuth, async (req, res) => {
+  try {
+    const { username, email, fullName, password } = req.body || {};
+    if (
+      typeof username !== 'string' ||
+      typeof email !== 'string' ||
+      typeof fullName !== 'string' ||
+      username.trim().length < 3 ||
+      !email.includes('@')
+    ) {
+      return res.status(400).json({ error: 'Ingrese usuario válido, correo y nombre completo.' });
+    }
+    const passwordHash =
+      typeof password === 'string' && password.length >= 6 ? hashPassword(password) : null;
+    const created = await createAdminUser({
+      username,
+      email,
+      fullName,
+      passwordHash,
+    });
+    return res.status(201).json(created);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al crear administrador.' });
+  }
+});
+
+// ---------- Vite Dev Middleware / Production Static Serving ----------
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+// On Vercel the app is served as a serverless function (see api-entry.ts);
+// static files are served by Vercel's CDN, so we don't start a listener here.
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

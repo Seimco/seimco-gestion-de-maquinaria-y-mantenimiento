@@ -1,0 +1,2516 @@
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  Camera,
+  ClipboardList,
+  ClipboardPlus,
+  Columns3,
+  Eye,
+  FileDown,
+  Gauge,
+  Images,
+  LayoutGrid,
+  List,
+  LogOut,
+  Menu,
+  Pencil,
+  Plus,
+  QrCode,
+  Search,
+  Settings,
+  Trash2,
+  Truck,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { apiRequest } from '../lib/api.ts';
+import { downloadServiceReportPdf } from '../lib/pdfGenerator.ts';
+import {
+  AdminUser,
+  ClientRecord,
+  CompanySettings,
+  EquipmentFull,
+  InterventionRecord,
+  MaintenanceHealth,
+  OPERATIONAL_STATUS_META,
+  OperationalStatus,
+  WORK_TYPE_META,
+  computeMaintenanceHealth,
+  formatDateDisplay,
+  formatHourMeter,
+} from '../types.ts';
+import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
+import { EquipmentFormModal } from './EquipmentFormModal.tsx';
+import { InterventionModal } from './InterventionModal.tsx';
+import { MaintenancePlanModal } from './MaintenancePlanModal.tsx';
+import { QrLabelModal } from './QrLabelModal.tsx';
+
+type AdminTab = 'equipment' | 'interventions' | 'maintenance' | 'clients' | 'settings';
+type EquipmentViewMode = 'list' | 'icons' | 'gallery';
+type InterventionViewMode = 'list' | 'icons' | 'columns';
+
+const codeCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+
+function compareEquipmentCodes(a: string, b: string): number {
+  return codeCollator.compare((a || '').trim(), (b || '').trim());
+}
+
+function readViewPref<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const val = window.localStorage.getItem(key) as T | null;
+    if (val && allowed.includes(val)) return val;
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function writeViewPref(key: string, val: string): void {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface AdminDashboardProps {
+  currentUser: AdminUser;
+  onLogout: () => void;
+  onPreviewPublicSheet: (qrToken: string) => void;
+}
+
+export function AdminDashboard({
+  currentUser,
+  onLogout,
+  onPreviewPublicSheet,
+}: AdminDashboardProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('equipment');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [equipment, setEquipment] = useState<EquipmentFull[]>([]);
+  const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
+  const [company, setCompany] = useState<CompanySettings | null>(null);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [bannerError, setBannerError] = useState('');
+
+  // View modes (persisted across navigation)
+  const [equipmentViewMode, setEquipmentViewMode] = useState<EquipmentViewMode>(() =>
+    readViewPref('seimco_ui_equip_view', ['list', 'icons', 'gallery'] as const, 'list')
+  );
+  const [interventionViewMode, setInterventionViewMode] = useState<InterventionViewMode>(() =>
+    readViewPref('seimco_ui_interv_view', ['list', 'icons', 'columns'] as const, 'list')
+  );
+
+  // Filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [clientFilter, setClientFilter] = useState<number>(0);
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [maintFilter, setMaintFilter] = useState<string>('ALL');
+
+  // Modals & Drawers
+  const [equipmentModalOpen, setEquipmentModalOpen] = useState(false);
+  const [editingEquipment, setEditingEquipment] = useState<EquipmentFull | null>(null);
+
+  const [interventionModalOpen, setInterventionModalOpen] = useState(false);
+  const [interventionDefaultEquipId, setInterventionDefaultEquipId] = useState<number | undefined>();
+  const [editingIntervention, setEditingIntervention] = useState<InterventionRecord | null>(null);
+
+  const [qrModalEquipment, setQrModalEquipment] = useState<EquipmentFull | null>(null);
+  const [maintModalEquipment, setMaintModalEquipment] = useState<EquipmentFull | null>(null);
+  const [drawerEquipmentId, setDrawerEquipmentId] = useState<number | null>(null);
+
+  // Quick Telemetry Update modal
+  const [telemetryEquip, setTelemetryEquip] = useState<EquipmentFull | null>(null);
+  const [telemetryHours, setTelemetryHours] = useState('');
+  const [telemetryStatus, setTelemetryStatus] = useState<OperationalStatus>('OPERATIVO');
+  const [savingTelemetry, setSavingTelemetry] = useState(false);
+
+  // Client Modal
+  const [clientModalOpen, setClientModalOpen] = useState(false);
+  const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
+  const [clientForm, setClientForm] = useState({
+    name: '',
+    taxId: '',
+    contactName: '',
+    contactEmail: '',
+    contactPhone: '',
+    address: '',
+    notes: '',
+  });
+  const [savingClient, setSavingClient] = useState(false);
+
+  // Company Settings & Users Form
+  const [companyForm, setCompanyForm] = useState<CompanySettings>({
+    companyName: '',
+    legalName: '',
+    businessLine: '',
+    representativeName: '',
+    representativeTitle: '',
+    phone: '',
+    email: '',
+    address: '',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
+
+  const [newAdminForm, setNewAdminForm] = useState({
+    username: '',
+    fullName: '',
+    email: '',
+    password: '',
+  });
+  const [savingUser, setSavingUser] = useState(false);
+
+  // Delete confirmation inline state (avoid window.confirm/alert)
+  const [confirmDeleteEquip, setConfirmDeleteEquip] = useState<EquipmentFull | null>(null);
+  const [confirmDeleteClient, setConfirmDeleteClient] = useState<ClientRecord | null>(null);
+  const [confirmDeleteIntervention, setConfirmDeleteIntervention] =
+    useState<InterventionRecord | null>(null);
+  const [deletingIntervention, setDeletingIntervention] = useState(false);
+  const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
+
+  const loadDashboard = useCallback(async () => {
+    setBannerError('');
+    try {
+      const data = await apiRequest<{
+        equipment: EquipmentFull[];
+        clients: ClientRecord[];
+        interventions: InterventionRecord[];
+        company: CompanySettings | null;
+      }>('/api/admin/dashboard');
+      setEquipment(data.equipment);
+      setClients(data.clients);
+      setInterventions(data.interventions);
+      setCompany(data.company);
+      if (data.company) {
+        setCompanyForm(data.company);
+      }
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudieron cargar los datos.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadAdminUsers = useCallback(async () => {
+    try {
+      const rows = await apiRequest<AdminUser[]>('/api/admin/users');
+      setAdminUsers(rows);
+    } catch {
+      // ignore if settings tab not opened yet
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    if (activeTab === 'settings') {
+      loadAdminUsers();
+    }
+  }, [activeTab, loadAdminUsers]);
+
+  const drawerEquipment = useMemo(
+    () => equipment.find((e) => e.id === drawerEquipmentId) || null,
+    [equipment, drawerEquipmentId]
+  );
+
+  const equipmentMap = useMemo(
+    () => new Map(equipment.map((e) => [e.id, e])),
+    [equipment]
+  );
+
+  const sortedEquipment = useMemo(
+    () => [...equipment].sort((a, b) => compareEquipmentCodes(a.internalCode, b.internalCode)),
+    [equipment]
+  );
+
+  const filteredEquipment = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sortedEquipment.filter((item) => {
+      if (clientFilter && item.clientId !== clientFilter) return false;
+      if (statusFilter !== 'ALL' && item.operationalStatus !== statusFilter) return false;
+      if (maintFilter !== 'ALL') {
+        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance);
+        if (health.status !== maintFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        item.internalCode.toLowerCase().includes(q) ||
+        item.name.toLowerCase().includes(q) ||
+        item.brand.toLowerCase().includes(q) ||
+        item.model.toLowerCase().includes(q) ||
+        item.serialNumber.toLowerCase().includes(q) ||
+        (item.client?.name || '').toLowerCase().includes(q)
+      );
+    });
+  }, [sortedEquipment, searchQuery, clientFilter, statusFilter, maintFilter]);
+
+  const maintenanceSortedEquipment = useMemo(() => {
+    const priority: Record<MaintenanceHealth, number> = {
+      VENCIDO: 0,
+      PROXIMO: 1,
+      VIGENTE: 2,
+    };
+    return [...equipment].sort((a, b) => {
+      const ha = computeMaintenanceHealth(a.currentHourMeter, a.maintenance);
+      const hb = computeMaintenanceHealth(b.currentHourMeter, b.maintenance);
+      if (priority[ha.status] !== priority[hb.status]) {
+        return priority[ha.status] - priority[hb.status];
+      }
+      return ha.remainingHours - hb.remainingHours;
+    });
+  }, [equipment]);
+
+  const filteredInterventions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return interventions.filter((row) => {
+      const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
+      if (clientFilter && eq?.clientId !== clientFilter) return false;
+      if (!q) return true;
+      return (
+        row.folioNumber.toLowerCase().includes(q) ||
+        row.description.toLowerCase().includes(q) ||
+        row.finalResult.toLowerCase().includes(q) ||
+        (eq?.internalCode || '').toLowerCase().includes(q) ||
+        (eq?.name || '').toLowerCase().includes(q)
+      );
+    });
+  }, [interventions, equipmentMap, clientFilter, searchQuery]);
+
+  const kpis = useMemo(() => {
+    let operativos = 0;
+    let proximasAVencer = 0;
+    let vencidas = 0;
+    for (const eq of equipment) {
+      if (eq.operationalStatus === 'OPERATIVO') operativos++;
+      const h = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+      if (h.status === 'PROXIMO') proximasAVencer++;
+      else if (h.status === 'VENCIDO') vencidas++;
+    }
+    return {
+      totalEquiposActivados: equipment.length,
+      operativos,
+      proximasAVencer,
+      vencidas,
+    };
+  }, [equipment]);
+
+  // Handlers
+  async function handleSaveEquipment(payload: Record<string, unknown>, id?: number) {
+    if (id) {
+      await apiRequest(`/api/admin/equipment/${id}`, { method: 'PUT', body: payload });
+    } else {
+      await apiRequest('/api/admin/equipment', { method: 'POST', body: payload });
+    }
+    await loadDashboard();
+  }
+
+  async function handleDeleteEquipment(eq: EquipmentFull) {
+    setBannerError('');
+    try {
+      await apiRequest(`/api/admin/equipment/${eq.id}`, { method: 'DELETE' });
+      setConfirmDeleteEquip(null);
+      if (drawerEquipmentId === eq.id) setDrawerEquipmentId(null);
+      await loadDashboard();
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo eliminar el equipo.');
+    }
+  }
+
+  async function handleSaveTelemetry(e: FormEvent) {
+    e.preventDefault();
+    if (!telemetryEquip) return;
+    setSavingTelemetry(true);
+    try {
+      await apiRequest(`/api/admin/equipment/${telemetryEquip.id}/telemetry`, {
+        method: 'PATCH',
+        body: {
+          currentHourMeter: Number(telemetryHours) || 0,
+          operationalStatus: telemetryStatus,
+        },
+      });
+      setTelemetryEquip(null);
+      await loadDashboard();
+    } catch (err: any) {
+      setBannerError(err.message || 'Error al actualizar horómetro.');
+    } finally {
+      setSavingTelemetry(false);
+    }
+  }
+
+  async function handleSaveIntervention(
+    payload: Record<string, unknown>,
+    editId?: number
+  ): Promise<InterventionRecord> {
+    const saved = editId
+      ? await apiRequest<InterventionRecord>(`/api/admin/interventions/${editId}`, {
+          method: 'PUT',
+          body: payload,
+        })
+      : await apiRequest<InterventionRecord>('/api/admin/interventions', {
+          method: 'POST',
+          body: payload,
+        });
+    setDrawerRefreshKey((k) => k + 1);
+    await loadDashboard();
+    return saved;
+  }
+
+  async function handleDeleteIntervention(item: InterventionRecord) {
+    setBannerError('');
+    setDeletingIntervention(true);
+    try {
+      await apiRequest(`/api/admin/interventions/${item.id}`, { method: 'DELETE' });
+      setConfirmDeleteIntervention(null);
+      setDrawerRefreshKey((k) => k + 1);
+      await loadDashboard();
+    } catch (err: any) {
+      setConfirmDeleteIntervention(null);
+      setBannerError(err.message || 'No se pudo eliminar el registro de intervención.');
+    } finally {
+      setDeletingIntervention(false);
+    }
+  }
+
+  async function handleSaveMaintenancePlan(equipmentId: number, payload: Record<string, unknown>) {
+    await apiRequest(`/api/admin/maintenance/${equipmentId}`, { method: 'PUT', body: payload });
+    await loadDashboard();
+  }
+
+  function openNewClientModal() {
+    setEditingClient(null);
+    setClientForm({
+      name: '',
+      taxId: '',
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      address: '',
+      notes: '',
+    });
+    setClientModalOpen(true);
+  }
+
+  function openEditClientModal(c: ClientRecord) {
+    setEditingClient(c);
+    setClientForm({
+      name: c.name,
+      taxId: c.taxId || '',
+      contactName: c.contactName || '',
+      contactEmail: c.contactEmail || '',
+      contactPhone: c.contactPhone || '',
+      address: c.address || '',
+      notes: c.notes || '',
+    });
+    setClientModalOpen(true);
+  }
+
+  async function handleSaveClient(e: FormEvent) {
+    e.preventDefault();
+    setSavingClient(true);
+    setBannerError('');
+    try {
+      if (editingClient) {
+        await apiRequest(`/api/admin/clients/${editingClient.id}`, {
+          method: 'PUT',
+          body: clientForm,
+        });
+      } else {
+        await apiRequest('/api/admin/clients', {
+          method: 'POST',
+          body: clientForm,
+        });
+      }
+      setClientModalOpen(false);
+      await loadDashboard();
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo guardar el cliente.');
+    } finally {
+      setSavingClient(false);
+    }
+  }
+
+  async function handleDeleteClient(c: ClientRecord) {
+    setBannerError('');
+    try {
+      await apiRequest(`/api/admin/clients/${c.id}`, { method: 'DELETE' });
+      setConfirmDeleteClient(null);
+      await loadDashboard();
+    } catch (err: any) {
+      setConfirmDeleteClient(null);
+      setBannerError(err.message || 'No se pudo eliminar el cliente.');
+    }
+  }
+
+  async function handleSaveCompanySettings(e: FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsSavedMsg('');
+    try {
+      const updated = await apiRequest<CompanySettings>('/api/admin/settings', {
+        method: 'PUT',
+        body: companyForm,
+      });
+      setCompany(updated);
+      setSettingsSavedMsg('Configuración corporativa actualizada en etiquetas QR y fichas.');
+    } catch (err: any) {
+      setBannerError(err.message || 'No se pudo guardar la configuración.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleCreateAdminUser(e: FormEvent) {
+    e.preventDefault();
+    setSavingUser(true);
+    setBannerError('');
+    try {
+      await apiRequest('/api/admin/users', {
+        method: 'POST',
+        body: newAdminForm,
+      });
+      setNewAdminForm({ username: '', fullName: '', email: '', password: '' });
+      await loadAdminUsers();
+    } catch (err: any) {
+      setBannerError(err.message || 'Error al agregar administrador.');
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  const navItems: { id: AdminTab; label: string; icon: typeof Truck }[] = [
+    { id: 'equipment', label: 'Equipos y Flota', icon: Truck },
+    { id: 'interventions', label: 'Intervenciones', icon: ClipboardList },
+    { id: 'maintenance', label: 'Mantenciones', icon: Wrench },
+    { id: 'clients', label: 'Clientes', icon: Building2 },
+    { id: 'settings', label: 'Empresa y Acceso', icon: Settings },
+  ];
+
+  const tabTitles: Record<AdminTab, string> = {
+    equipment: 'Base de Datos General de Equipos',
+    interventions: 'Registro de Intervenciones y Mantenimiento',
+    maintenance: 'Control de Próximas Mantenciones',
+    clients: 'Administración de Clientes y Empresas',
+    settings: 'Configuración Corporativa y Administradores',
+  };
+
+  return (
+    <div className="min-h-screen bg-zinc-100 text-zinc-900 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-zinc-950 text-zinc-100 border-r border-zinc-800 shrink-0">
+        <div className="h-16 px-6 flex items-center justify-between border-b border-zinc-800">
+          <span className="font-display font-extrabold text-xl tracking-wide text-white">
+            {company?.companyName || 'SEIMCO'}
+          </span>
+        </div>
+
+        <nav className="flex-1 p-4 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-red-700 text-white'
+                    : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-zinc-800 space-y-3">
+          <div className="text-xs">
+            <div className="font-semibold text-white truncate">{currentUser.fullName}</div>
+            <div className="text-zinc-400 truncate">{currentUser.email}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 rounded-lg transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-xs bg-zinc-950 text-white h-full flex flex-col z-10">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-800">
+              <span className="font-display font-extrabold text-lg">
+                {company?.companyName || 'SEIMCO'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 p-3 space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
+                      active ? 'bg-red-700 text-white' : 'text-zinc-300 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-4 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={onLogout}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-zinc-900 text-zinc-200 border border-zinc-800 rounded-lg"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Cerrar sesión
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar (3-zone contract) */}
+        <header className="h-16 bg-white border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-zinc-600 hover:text-zinc-900 rounded-lg"
+              aria-label="Abrir menú"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h1 className="text-base sm:text-lg font-bold text-zinc-950 truncate">
+              {tabTitles[activeTab]}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {activeTab === 'clients' ? (
+              <button
+                type="button"
+                onClick={openNewClientModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Nuevo cliente
+              </button>
+            ) : activeTab === 'interventions' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingIntervention(null);
+                  setInterventionDefaultEquipId(sortedEquipment[0]?.id);
+                  setInterventionModalOpen(true);
+                }}
+                disabled={sortedEquipment.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <ClipboardPlus className="w-4 h-4" />
+                Registrar intervención
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEquipment(null);
+                  setEquipmentModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Nuevo equipo
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
+          {bannerError && (
+            <div className="p-3.5 text-sm bg-red-50 border border-red-200 text-red-800 rounded-lg flex items-center justify-between gap-4">
+              <span>{bannerError}</span>
+              <button
+                type="button"
+                onClick={() => setBannerError('')}
+                className="text-red-700 hover:text-red-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* KPI Strip */}
+          {activeTab === 'equipment' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+                <div className="text-xs font-medium text-zinc-500">Total de equipos activados</div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-zinc-950 mt-1">
+                  {kpis.totalEquiposActivados}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  Equipos registrados y habilitados en la plataforma
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+                <div className="text-xs font-medium text-zinc-500">Equipos operativos</div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                  {kpis.operativos}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  Actualmente en estado operativo
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+                <div className="text-xs font-medium text-zinc-500">
+                  Mantenciones próximas a vencer
+                </div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
+                  {kpis.proximasAVencer}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  {kpis.vencidas > 0
+                    ? `Según horómetro e intervalo · ${kpis.vencidas} ${
+                        kpis.vencidas === 1 ? 'vencida' : 'vencidas'
+                      }`
+                    : 'Según horómetro e intervalo configurado'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1: MASTER EQUIPMENT TABLE */}
+          {activeTab === 'equipment' && (
+            <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              {/* Filter Bar */}
+              <div className="p-4 border-b border-zinc-200 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar por código, equipo, marca, modelo, serie o cliente..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-red-600"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={clientFilter}
+                    onChange={(e) => setClientFilter(Number(e.target.value))}
+                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                  >
+                    <option value={0}>Todos los clientes</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                  >
+                    <option value="ALL">Todos los estados</option>
+                    <option value="OPERATIVO">Operativo</option>
+                    <option value="OPERATIVO_CON_OBSERVACIONES">Operativo c/ obs.</option>
+                    <option value="EN_MANTENIMIENTO">En mantenimiento</option>
+                    <option value="FUERA_DE_SERVICIO">Fuera de servicio</option>
+                  </select>
+
+                  <select
+                    value={maintFilter}
+                    onChange={(e) => setMaintFilter(e.target.value)}
+                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                  >
+                    <option value="ALL">Toda mantención</option>
+                    <option value="VENCIDO">Mant. vencida</option>
+                    <option value="PROXIMO">Mant. próxima</option>
+                    <option value="VIGENTE">Mant. vigente</option>
+                  </select>
+
+                  <div
+                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0"
+                    role="group"
+                    aria-label="Modalidad de visualización de equipos"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEquipmentViewMode('list');
+                        writeViewPref('seimco_ui_equip_view', 'list');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        equipmentViewMode === 'list'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de lista"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      Lista
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEquipmentViewMode('icons');
+                        writeViewPref('seimco_ui_equip_view', 'icons');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        equipmentViewMode === 'icons'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de iconos"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      Iconos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEquipmentViewMode('gallery');
+                        writeViewPref('seimco_ui_equip_view', 'gallery');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        equipmentViewMode === 'gallery'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de galería"
+                    >
+                      <Images className="w-3.5 h-3.5" />
+                      Galería
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="p-6 space-y-3">
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                </div>
+              ) : filteredEquipment.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <p className="text-sm text-zinc-600">
+                    No se encontraron equipos que coincidan con los filtros actuales.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setClientFilter(0);
+                      setStatusFilter('ALL');
+                      setMaintFilter('ALL');
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                  >
+                    Limpiar filtros
+                  </button>
+                </div>
+              ) : equipmentViewMode === 'list' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-600">
+                        <th className="py-3 px-4 whitespace-nowrap">Código</th>
+                        <th className="py-3 px-4">Equipo / Categoría</th>
+                        <th className="py-3 px-4">Cliente Propietario</th>
+                        <th className="py-3 px-4">Marca / Modelo / Serie</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro</th>
+                        <th className="py-3 px-4 w-[100px] h-[51.893379px] text-center whitespace-nowrap">
+                          Últ. / Próx. Mant.
+                        </th>
+                        <th className="py-3 px-4 text-center whitespace-nowrap">Estado</th>
+                        <th className="py-3 px-4 text-center whitespace-nowrap">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 text-sm">
+                      {filteredEquipment.map((item, idx) => {
+                        const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
+                        const maintHealth = computeMaintenanceHealth(
+                          item.currentHourMeter,
+                          item.maintenance
+                        );
+                        return (
+                          <tr key={item.id} className="hover:bg-zinc-50/80 transition-colors">
+                            <td className="py-3 px-4 font-mono font-bold text-xs text-zinc-950 whitespace-nowrap">
+                              {item.internalCode}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3">
+                                <div className="w-12 h-9 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
+                                  {item.photoUrl ? (
+                                    <img
+                                      src={item.photoUrl}
+                                      alt={item.name}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Truck className="w-4 h-4 text-zinc-400" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDrawerEquipmentId(item.id)}
+                                    className="font-semibold text-zinc-900 hover:text-red-700 text-left block truncate max-w-[220px]"
+                                  >
+                                    {item.name}
+                                  </button>
+                                  <div className="text-xs text-zinc-500">
+                                    {item.category}
+                                    {item.manufactureYear ? ` · ${item.manufactureYear}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-xs font-medium text-zinc-800">
+                              {item.client?.name || '—'}
+                            </td>
+                            <td className="py-3 px-4 text-xs">
+                              <div className="font-medium text-zinc-900">
+                                {item.brand} {item.model}
+                              </div>
+                              <div className="font-mono text-zinc-500">S/N: {item.serialNumber}</div>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTelemetryEquip(item);
+                                  setTelemetryHours(String(item.currentHourMeter));
+                                  setTelemetryStatus(item.operationalStatus);
+                                }}
+                                className="inline-flex items-center gap-1 font-mono font-bold text-xs text-zinc-950 hover:text-red-700 tabular-nums px-2 py-1 rounded hover:bg-zinc-100"
+                                title="Actualizar horómetro y estado rápido"
+                              >
+                                <Gauge className="w-3.5 h-3.5 text-zinc-400" />
+                                {formatHourMeter(item.currentHourMeter)}
+                              </button>
+                            </td>
+                            <td
+                              className={`py-3 px-4 text-xs whitespace-nowrap ${
+                                idx === 0 ? 'w-[179.797791px] h-[64.044113px] text-center' : ''
+                              }`}
+                            >
+                              <div className="font-mono text-zinc-600 tabular-nums">
+                                Últ: {formatDateDisplay(item.maintenance?.lastMaintenanceDate)} (
+                                {formatHourMeter(item.maintenance?.lastMaintenanceHours)})
+                              </div>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                                  Próx: {formatHourMeter(item.maintenance?.nextMaintenanceHours)}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[11px] font-semibold rounded ${maintHealth.bgClass} ${maintHealth.textClass}`}
+                                >
+                                  {maintHealth.status === 'VENCIDO'
+                                    ? 'Vencido'
+                                    : maintHealth.status === 'PROXIMO'
+                                      ? 'Próximo'
+                                      : 'Vigente'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                              >
+                                {statusMeta.shortLabel}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerEquipmentId(item.id)}
+                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                  title="Ver ficha e historial"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingIntervention(null);
+                                    setInterventionDefaultEquipId(item.id);
+                                    setInterventionModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
+                                  title="Registrar intervención"
+                                >
+                                  <ClipboardPlus className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setQrModalEquipment(item)}
+                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                  title="Código QR y etiqueta"
+                                >
+                                  <QrCode className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEquipment(item);
+                                    setEquipmentModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                  title="Editar equipo"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteEquip(item)}
+                                  className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                  title="Eliminar equipo"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : equipmentViewMode === 'icons' ? (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 bg-zinc-50/50">
+                  {filteredEquipment.map((item) => {
+                    const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
+                    const maintHealth = computeMaintenanceHealth(
+                      item.currentHourMeter,
+                      item.maintenance
+                    );
+                    return (
+                      <article
+                        key={item.id}
+                        className="bg-white border border-zinc-200 rounded-xl p-4 flex flex-col justify-between gap-3 hover:border-zinc-300 transition-colors"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start gap-3">
+                            <div className="w-14 h-11 rounded-lg border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
+                              {item.photoUrl ? (
+                                <img
+                                  src={item.photoUrl}
+                                  alt={item.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Truck className="w-5 h-5 text-zinc-400" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-bold text-xs text-red-700 truncate">
+                                  {item.internalCode}
+                                </span>
+                                <span className={`text-[11px] font-semibold shrink-0 ${statusMeta.textClass}`}>
+                                  {statusMeta.shortLabel}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setDrawerEquipmentId(item.id)}
+                                className="font-semibold text-sm text-zinc-950 hover:text-red-700 text-left block truncate w-full mt-0.5"
+                              >
+                                {item.name}
+                              </button>
+                              <div className="text-xs text-zinc-500 truncate">
+                                {item.brand} {item.model} · {item.client?.name || '—'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTelemetryEquip(item);
+                                setTelemetryHours(String(item.currentHourMeter));
+                                setTelemetryStatus(item.operationalStatus);
+                              }}
+                              className="inline-flex items-center gap-1 font-mono font-bold text-zinc-950 hover:text-red-700 tabular-nums"
+                              title="Actualizar horómetro y estado rápido"
+                            >
+                              <Gauge className="w-3.5 h-3.5 text-zinc-400" />
+                              {formatHourMeter(item.currentHourMeter)} h
+                            </button>
+                            <span className={`font-medium ${maintHealth.textClass}`}>
+                              {maintHealth.status === 'VENCIDO'
+                                ? 'Mant. vencida'
+                                : maintHealth.status === 'PROXIMO'
+                                  ? 'Mant. próxima'
+                                  : 'Mant. vigente'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setDrawerEquipmentId(item.id)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-zinc-700 hover:text-red-700 px-1.5 py-1 rounded hover:bg-zinc-100"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Ficha
+                          </button>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingIntervention(null);
+                                setInterventionDefaultEquipId(item.id);
+                                setInterventionModalOpen(true);
+                              }}
+                              className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
+                              title="Registrar intervención"
+                            >
+                              <ClipboardPlus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setQrModalEquipment(item)}
+                              className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                              title="Código QR y etiqueta"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingEquipment(item);
+                                setEquipmentModalOpen(true);
+                              }}
+                              className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                              title="Editar equipo"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEquip(item)}
+                              className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                              title="Eliminar equipo"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 bg-zinc-50/50">
+                  {filteredEquipment.map((item) => {
+                    const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
+                    const maintHealth = computeMaintenanceHealth(
+                      item.currentHourMeter,
+                      item.maintenance
+                    );
+                    return (
+                      <article
+                        key={item.id}
+                        className="bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col justify-between hover:border-zinc-300 transition-colors"
+                      >
+                        <div className="relative aspect-16/10 bg-zinc-100 border-b border-zinc-200 overflow-hidden">
+                          {item.photoUrl ? (
+                            <img
+                              src={item.photoUrl}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-zinc-400">
+                              <Truck className="w-10 h-10" />
+                              <span className="text-xs font-mono">{item.internalCode}</span>
+                            </div>
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-4 pt-8 pb-3 flex items-end justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-mono font-bold text-xs text-red-300">
+                                {item.internalCode}
+                              </div>
+                              <div className="text-sm font-bold text-white truncate">
+                                {item.name}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="font-mono font-bold text-sm text-white tabular-nums">
+                                {formatHourMeter(item.currentHourMeter)} h
+                              </div>
+                              <div className="text-[11px] font-medium text-zinc-200">
+                                {statusMeta.shortLabel}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                          <div className="space-y-2 text-xs">
+                            <div className="flex items-center justify-between gap-2 text-zinc-600">
+                              <span className="font-semibold text-zinc-900 truncate">
+                                {item.client?.name || 'Cliente no asignado'}
+                              </span>
+                              <span className="text-zinc-500 shrink-0">{item.category}</span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-100">
+                              <div>
+                                <div className="text-zinc-500">Marca / Modelo</div>
+                                <div className="font-medium text-zinc-900 truncate">
+                                  {item.brand} {item.model}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-zinc-500">N° de Serie</div>
+                                <div className="font-mono text-zinc-900 truncate">
+                                  {item.serialNumber}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-zinc-500">Próx. Mantención</div>
+                                <div className="font-mono font-semibold text-zinc-900 tabular-nums">
+                                  {formatHourMeter(item.maintenance?.nextMaintenanceHours)} h
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-zinc-500">Control Pauta</div>
+                                <div className={`font-semibold ${maintHealth.textClass}`}>
+                                  {maintHealth.label}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="pt-2.5 border-t border-zinc-100 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerEquipmentId(item.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Ver ficha
+                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTelemetryEquip(item);
+                                  setTelemetryHours(String(item.currentHourMeter));
+                                  setTelemetryStatus(item.operationalStatus);
+                                }}
+                                className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-zinc-100 rounded"
+                                title="Actualizar horómetro y estado rápido"
+                              >
+                                <Gauge className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingIntervention(null);
+                                  setInterventionDefaultEquipId(item.id);
+                                  setInterventionModalOpen(true);
+                                }}
+                                className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
+                                title="Registrar intervención"
+                              >
+                                <ClipboardPlus className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQrModalEquipment(item)}
+                                className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                title="Código QR y etiqueta"
+                              >
+                                <QrCode className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingEquipment(item);
+                                  setEquipmentModalOpen(true);
+                                }}
+                                className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                title="Editar equipo"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEquip(item)}
+                                className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                title="Eliminar equipo"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 2: INTERVENTIONS */}
+          {activeTab === 'interventions' && (
+            <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-zinc-200 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar por folio, código de equipo o descripción..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-red-600"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={clientFilter}
+                    onChange={(e) => setClientFilter(Number(e.target.value))}
+                    className="px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                  >
+                    <option value={0}>Todos los clientes</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div
+                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 border border-zinc-200 rounded-lg shrink-0"
+                    role="group"
+                    aria-label="Modalidad de visualización de intervenciones"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInterventionViewMode('list');
+                        writeViewPref('seimco_ui_interv_view', 'list');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        interventionViewMode === 'list'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de lista"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      Lista
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInterventionViewMode('icons');
+                        writeViewPref('seimco_ui_interv_view', 'icons');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        interventionViewMode === 'icons'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de iconos"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      Iconos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInterventionViewMode('columns');
+                        writeViewPref('seimco_ui_interv_view', 'columns');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        interventionViewMode === 'columns'
+                          ? 'bg-white text-zinc-950 shadow-xs border border-zinc-200'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="Vista de columnas"
+                    >
+                      <Columns3 className="w-3.5 h-3.5" />
+                      Columnas
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="p-6 space-y-3">
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                  <div className="h-12 bg-zinc-100 rounded animate-pulse" />
+                </div>
+              ) : filteredInterventions.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <p className="text-sm text-zinc-600">
+                    No se encontraron registros de intervención que coincidan con la búsqueda actual.
+                  </p>
+                  {(searchQuery || clientFilter !== 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setClientFilter(0);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                    >
+                      Limpiar filtros
+                    </button>
+                  )}
+                </div>
+              ) : interventionViewMode === 'list' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-600">
+                        <th className="py-3 px-4 whitespace-nowrap">Fecha</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Folio</th>
+                        <th className="py-3 px-4">Equipo</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Tipo</th>
+                        <th className="py-3 px-4">Detalle</th>
+                        <th className="py-3 px-4">Resultado</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 text-sm">
+                      {filteredInterventions.map((row) => {
+                        const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
+                        const typeMeta = WORK_TYPE_META[row.workType];
+                        const photoCount = row.photos?.length || 0;
+                        return (
+                          <tr key={row.id} className="hover:bg-zinc-50/70 align-top">
+                            <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">
+                              {formatDateDisplay(row.interventionDate)}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs font-bold whitespace-nowrap">
+                              {row.folioNumber}
+                            </td>
+                            <td className="py-3 px-4 text-xs">
+                              <div className="font-mono font-bold text-red-700">
+                                {eq?.internalCode || '—'}
+                              </div>
+                              <div className="font-medium text-zinc-900">{eq?.name || 'Equipo'}</div>
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-right tabular-nums whitespace-nowrap">
+                              {formatHourMeter(row.hourMeter)} h
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2 py-0.5 text-xs font-semibold rounded ${typeMeta.bgClass} ${typeMeta.textClass}`}
+                              >
+                                {typeMeta.shortLabel}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-xs text-zinc-800 max-w-md">
+                              <div>{row.description}</div>
+                              {photoCount > 0 && (
+                                <div className="inline-flex items-center gap-1 text-[11px] font-medium text-red-700 mt-1">
+                                  <Camera className="w-3 h-3" />
+                                  {photoCount} {photoCount === 1 ? 'foto' : 'fotos'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-zinc-700">
+                              <div className="font-medium text-zinc-900">{row.finalResult}</div>
+                              <div className="text-zinc-500">
+                                {OPERATIONAL_STATUS_META[row.finalEquipmentStatus]?.shortLabel}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                {eq && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      downloadServiceReportPdf({
+                                        intervention: row,
+                                        equipment: {
+                                          internalCode: eq.internalCode,
+                                          name: eq.name,
+                                          clientName: eq.client?.name || 'Cliente',
+                                          clientTaxId: eq.client?.taxId,
+                                          brand: eq.brand,
+                                          model: eq.model,
+                                          serialNumber: eq.serialNumber,
+                                        },
+                                        company,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded"
+                                    title="Generar Informe de Servicio PDF"
+                                  >
+                                    <FileDown className="w-3.5 h-3.5" />
+                                    Informe PDF
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteIntervention(row)}
+                                  className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
+                                  title="Eliminar registro de intervención"
+                                  aria-label="Eliminar registro de intervención"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingIntervention(row);
+                                    setInterventionModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                  title="Editar intervención"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : interventionViewMode === 'icons' ? (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 bg-zinc-50/50">
+                  {filteredInterventions.map((row) => {
+                    const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
+                    const typeMeta = WORK_TYPE_META[row.workType];
+                    const photoCount = row.photos?.length || 0;
+                    return (
+                      <article
+                        key={row.id}
+                        className="bg-white border border-zinc-200 rounded-xl p-4 flex flex-col justify-between gap-3 hover:border-zinc-300 transition-colors"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-zinc-600 tabular-nums">
+                              {formatDateDisplay(row.interventionDate)} · Folio{' '}
+                              <strong className="text-zinc-950">{row.folioNumber}</strong>
+                            </span>
+                            <span className={`font-semibold shrink-0 ${typeMeta.textClass}`}>
+                              {typeMeta.shortLabel}
+                            </span>
+                          </div>
+
+                          <div className="flex items-baseline justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => eq && setDrawerEquipmentId(eq.id)}
+                              className="text-left min-w-0 group"
+                            >
+                              <span className="font-mono font-bold text-xs text-red-700 mr-1.5">
+                                {eq?.internalCode || '—'}
+                              </span>
+                              <span className="font-semibold text-sm text-zinc-950 group-hover:text-red-700 truncate">
+                                {eq?.name || 'Equipo'}
+                              </span>
+                            </button>
+                            <span className="font-mono text-xs font-semibold text-zinc-700 tabular-nums shrink-0">
+                              {formatHourMeter(row.hourMeter)} h
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-zinc-700 leading-relaxed line-clamp-3">
+                            {row.description}
+                          </p>
+                        </div>
+
+                        <div className="space-y-2.5 pt-2 border-t border-zinc-100">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                            <span className="truncate">
+                              {OPERATIONAL_STATUS_META[row.finalEquipmentStatus]?.label}
+                            </span>
+                            {photoCount > 0 && (
+                              <span className="inline-flex items-center gap-1 font-medium text-red-700 shrink-0">
+                                <Camera className="w-3 h-3" />
+                                {photoCount} {photoCount === 1 ? 'foto' : 'fotos'}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            {eq ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadServiceReportPdf({
+                                    intervention: row,
+                                    equipment: {
+                                      internalCode: eq.internalCode,
+                                      name: eq.name,
+                                      clientName: eq.client?.name || 'Cliente',
+                                      clientTaxId: eq.client?.taxId,
+                                      brand: eq.brand,
+                                      model: eq.model,
+                                      serialNumber: eq.serialNumber,
+                                    },
+                                    company,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded whitespace-nowrap"
+                                title="Generar Informe de Servicio PDF"
+                              >
+                                <FileDown className="w-3.5 h-3.5" />
+                                Informe PDF
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteIntervention(row)}
+                                className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
+                                title="Eliminar registro de intervención"
+                                aria-label="Eliminar registro de intervención"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingIntervention(row);
+                                  setInterventionModalOpen(true);
+                                }}
+                                className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                title="Editar intervención"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start bg-zinc-50/50">
+                  {[
+                    {
+                      key: 'PREVENTIVA',
+                      title: 'Mantención Preventiva',
+                      accentClass: 'text-emerald-800',
+                      items: filteredInterventions.filter(
+                        (r) => r.workType === 'MANTENCION_PREVENTIVA'
+                      ),
+                    },
+                    {
+                      key: 'CORRECTIVA',
+                      title: 'Mantención Correctiva',
+                      accentClass: 'text-red-800',
+                      items: filteredInterventions.filter(
+                        (r) => r.workType === 'MANTENCION_CORRECTIVA'
+                      ),
+                    },
+                    {
+                      key: 'REPARACION',
+                      title: 'Reparaciones',
+                      accentClass: 'text-amber-800',
+                      items: filteredInterventions.filter((r) => r.workType === 'REPARACION'),
+                    },
+                    {
+                      key: 'INSPECCION_DIAGNOSTICO',
+                      title: 'Inspección y Diagnóstico',
+                      accentClass: 'text-blue-800',
+                      items: filteredInterventions.filter(
+                        (r) => r.workType === 'INSPECCION_TECNICA' || r.workType === 'DIAGNOSTICO'
+                      ),
+                    },
+                  ].map((col) => (
+                    <div
+                      key={col.key}
+                      className="bg-zinc-100/80 border border-zinc-200 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <div className="px-3.5 py-2.5 bg-white border-b border-zinc-200 flex items-center justify-between gap-2">
+                        <span className={`text-xs font-bold truncate ${col.accentClass}`}>
+                          {col.title}
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-zinc-600 tabular-nums shrink-0">
+                          {col.items.length}
+                        </span>
+                      </div>
+                      <div className="p-2.5 space-y-2.5">
+                        {col.items.length === 0 ? (
+                          <div className="py-6 px-3 text-center text-xs text-zinc-400">
+                            Sin registros en esta columna
+                          </div>
+                        ) : (
+                          col.items.map((row) => {
+                            const eq = row.equipmentId
+                              ? equipmentMap.get(row.equipmentId)
+                              : undefined;
+                            const photoCount = row.photos?.length || 0;
+                            return (
+                              <article
+                                key={row.id}
+                                className="bg-white border border-zinc-200 rounded-lg p-3 space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                                  <span>{formatDateDisplay(row.interventionDate)}</span>
+                                  <span className="font-bold text-zinc-900">
+                                    Folio {row.folioNumber}
+                                  </span>
+                                </div>
+
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() => eq && setDrawerEquipmentId(eq.id)}
+                                    className="text-left block w-full group"
+                                  >
+                                    <div className="font-mono font-bold text-xs text-red-700">
+                                      {eq?.internalCode || '—'} ·{' '}
+                                      <span className="text-zinc-600 tabular-nums">
+                                        {formatHourMeter(row.hourMeter)} h
+                                      </span>
+                                    </div>
+                                    <div className="font-semibold text-xs text-zinc-950 group-hover:text-red-700 truncate">
+                                      {eq?.name || 'Equipo'}
+                                    </div>
+                                  </button>
+                                </div>
+
+                                <p className="text-xs text-zinc-700 line-clamp-3 leading-snug">
+                                  {row.description}
+                                </p>
+
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 pt-1 border-t border-zinc-100">
+                                  <span className="truncate">
+                                    {OPERATIONAL_STATUS_META[row.finalEquipmentStatus]?.shortLabel}
+                                  </span>
+                                  {photoCount > 0 && (
+                                    <span className="inline-flex items-center gap-1 font-medium text-red-700 shrink-0">
+                                      <Camera className="w-3 h-3" />
+                                      {photoCount}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-1 pt-1">
+                                  {eq ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        downloadServiceReportPdf({
+                                          intervention: row,
+                                          equipment: {
+                                            internalCode: eq.internalCode,
+                                            name: eq.name,
+                                            clientName: eq.client?.name || 'Cliente',
+                                            clientTaxId: eq.client?.taxId,
+                                            brand: eq.brand,
+                                            model: eq.model,
+                                            serialNumber: eq.serialNumber,
+                                          },
+                                          company,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-zinc-300 text-zinc-800 hover:bg-zinc-100 rounded whitespace-nowrap"
+                                      title="Generar Informe de Servicio PDF"
+                                    >
+                                      <FileDown className="w-3 h-3" />
+                                      Informe PDF
+                                    </button>
+                                  ) : (
+                                    <span />
+                                  )}
+                                  <div className="inline-flex items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteIntervention(row)}
+                                      className="p-1 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                      title="Eliminar registro de intervención"
+                                      aria-label="Eliminar registro de intervención"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingIntervention(row);
+                                        setInterventionModalOpen(true);
+                                      }}
+                                      className="p-1 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                      title="Editar intervención"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 3: PREVENTIVE MAINTENANCE */}
+          {activeTab === 'maintenance' && (
+            <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-zinc-600">
+                  Equipos ordenados por urgencia de mantención preventiva (vencidos primero).
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-600">
+                      <th className="py-3 px-4 whitespace-nowrap">Código</th>
+                      <th className="py-3 px-4">Equipo / Cliente</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro Actual</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Última Mantención</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Intervalo</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Próximo Horómetro</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Restante / Estado</th>
+                      <th className="py-3 px-4 text-right">Configurar</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 text-sm">
+                    {maintenanceSortedEquipment.map((eq) => {
+                      const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+                      return (
+                        <tr key={eq.id} className="hover:bg-zinc-50/80">
+                          <td className="py-3 px-4 font-mono font-bold text-xs text-zinc-950 whitespace-nowrap">
+                            {eq.internalCode}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-zinc-900">{eq.name}</div>
+                            <div className="text-xs text-zinc-500">{eq.client?.name}</div>
+                          </td>
+                          <td className="py-3 px-4 font-mono font-bold text-xs text-right tabular-nums whitespace-nowrap">
+                            {formatHourMeter(eq.currentHourMeter)} hrs
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs text-zinc-700 whitespace-nowrap">
+                            {formatDateDisplay(eq.maintenance?.lastMaintenanceDate)} ·{' '}
+                            {formatHourMeter(eq.maintenance?.lastMaintenanceHours)} hrs
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs text-right tabular-nums whitespace-nowrap">
+                            {formatHourMeter(eq.maintenance?.intervalHours)} hrs
+                          </td>
+                          <td className="py-3 px-4 font-mono font-semibold text-xs text-right tabular-nums whitespace-nowrap">
+                            {formatHourMeter(eq.maintenance?.nextMaintenanceHours)} h
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2.5 py-1 text-xs font-semibold border rounded ${health.bgClass} ${health.textClass} ${health.borderClass}`}
+                            >
+                              {health.label} ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {health.remainingHours > 0
+                                  ? `${formatHourMeter(health.remainingHours)} hrs`
+                                  : `-${formatHourMeter(Math.abs(health.remainingHours))} hrs`}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setMaintModalEquipment(eq)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg"
+                            >
+                              <Wrench className="w-3.5 h-3.5" />
+                              Configurar
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 4: CLIENTS */}
+          {activeTab === 'clients' && (
+            <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {clients.map((c) => {
+                const countEq = equipment.filter((e) => e.clientId === c.id).length;
+                return (
+                  <div
+                    key={c.id}
+                    className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-bold text-zinc-950">{c.name}</h3>
+                          {c.taxId && (
+                            <div className="text-xs font-mono text-zinc-500">RUT: {c.taxId}</div>
+                          )}
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-zinc-700 bg-zinc-100 px-2 py-1 rounded">
+                          {countEq} {countEq === 1 ? 'equipo' : 'equipos'}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-zinc-600 space-y-1 pt-1">
+                        {c.contactName && <div>Contacto: {c.contactName}</div>}
+                        {c.contactEmail && <div>Correo: {c.contactEmail}</div>}
+                        {c.contactPhone && <div>Fono: {c.contactPhone}</div>}
+                        {c.address && <div>Dirección: {c.address}</div>}
+                        {c.notes && <div className="text-zinc-500 pt-1">{c.notes}</div>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClientFilter(c.id);
+                          setActiveTab('equipment');
+                        }}
+                        className="text-xs font-semibold text-red-700 hover:text-red-800"
+                      >
+                        Ver equipos ({countEq})
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditClientModal(c)}
+                          className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                          title="Editar cliente"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteClient(c)}
+                          className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                          title="Eliminar cliente"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          {/* TAB 5: COMPANY SETTINGS & ADMIN USERS */}
+          {activeTab === 'settings' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <section className="lg:col-span-7 bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-950">
+                    Empresa Administradora (Etiquetas QR y Reportes)
+                  </h2>
+                  <p className="text-xs text-zinc-600 mt-0.5">
+                    Estos datos aparecen en las etiquetas imprimibles de códigos QR y en el pie de las fichas digitales.
+                  </p>
+                </div>
+
+                {settingsSavedMsg && (
+                  <div className="p-3 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg">
+                    {settingsSavedMsg}
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveCompanySettings} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Marca Comercial *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={companyForm.companyName}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, companyName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Razón Social *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={companyForm.legalName}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, legalName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Giro / Descripción de Servicio
+                      </label>
+                      <input
+                        type="text"
+                        value={companyForm.businessLine}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, businessLine: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Responsable Técnico
+                      </label>
+                      <input
+                        type="text"
+                        value={companyForm.representativeName}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, representativeName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Cargo / Especialidad
+                      </label>
+                      <input
+                        type="text"
+                        value={companyForm.representativeTitle}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, representativeTitle: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Teléfono
+                      </label>
+                      <input
+                        type="text"
+                        value={companyForm.phone}
+                        onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Correo de Contacto
+                      </label>
+                      <input
+                        type="email"
+                        value={companyForm.email}
+                        onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingSettings}
+                      className="px-5 py-2 text-sm font-medium bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+                    >
+                      {savingSettings ? 'Guardando...' : 'Guardar datos corporativos'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="lg:col-span-5 bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-red-700" />
+                    Administradores Autorizados
+                  </h2>
+                  <p className="text-xs text-zinc-600 mt-0.5">
+                    Agregue cuentas con usuario/contraseña o correos Google autorizados para operar el panel maestro.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-lg">
+                  {adminUsers.map((u) => (
+                    <div key={u.id} className="p-3 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-zinc-900 truncate">{u.fullName}</div>
+                        <div className="text-zinc-500 truncate">
+                          @{u.username} · {u.email}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11px] text-zinc-600 shrink-0">
+                        {u.hasPassword ? 'Clave + Google' : 'Google'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={handleCreateAdminUser} className="space-y-3 pt-2 border-t border-zinc-200">
+                  <div className="text-xs font-semibold text-zinc-900">Agregar nuevo administrador</div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Usuario"
+                      value={newAdminForm.username}
+                      onChange={(e) =>
+                        setNewAdminForm({ ...newAdminForm, username: e.target.value })
+                      }
+                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
+                    />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nombre completo"
+                      value={newAdminForm.fullName}
+                      onChange={(e) =>
+                        setNewAdminForm({ ...newAdminForm, fullName: e.target.value })
+                      }
+                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
+                    />
+                    <input
+                      type="email"
+                      required
+                      placeholder="Correo (habilita Google)"
+                      value={newAdminForm.email}
+                      onChange={(e) => setNewAdminForm({ ...newAdminForm, email: e.target.value })}
+                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
+                    />
+                    <input
+                      type="password"
+                      placeholder="Contraseña (opcional, mín. 6)"
+                      value={newAdminForm.password}
+                      onChange={(e) =>
+                        setNewAdminForm({ ...newAdminForm, password: e.target.value })
+                      }
+                      className="px-3 py-2 text-xs border border-zinc-300 rounded-lg"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingUser}
+                    className="w-full py-2 text-xs font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {savingUser ? 'Creando...' : 'Agregar administrador'}
+                  </button>
+                </form>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Equipment Create/Edit Modal */}
+      {equipmentModalOpen && (
+        <EquipmentFormModal
+          clients={clients}
+          initialEquipment={editingEquipment}
+          onClose={() => {
+            setEquipmentModalOpen(false);
+            setEditingEquipment(null);
+          }}
+          onSave={handleSaveEquipment}
+        />
+      )}
+
+      {/* Intervention Create/Edit Modal */}
+      {interventionModalOpen && (
+        <InterventionModal
+          equipmentList={sortedEquipment}
+          company={company}
+          defaultEquipmentId={interventionDefaultEquipId}
+          editingIntervention={editingIntervention}
+          onClose={() => {
+            setInterventionModalOpen(false);
+            setEditingIntervention(null);
+          }}
+          onSave={handleSaveIntervention}
+        />
+      )}
+
+      {/* Maintenance Plan Modal */}
+      {maintModalEquipment && (
+        <MaintenancePlanModal
+          equipment={maintModalEquipment}
+          onClose={() => setMaintModalEquipment(null)}
+          onSave={handleSaveMaintenancePlan}
+        />
+      )}
+
+      {/* QR Code Permanent Modal */}
+      {qrModalEquipment && (
+        <QrLabelModal
+          equipment={qrModalEquipment}
+          company={company}
+          onClose={() => setQrModalEquipment(null)}
+          onPreviewPublicSheet={(token) => {
+            setQrModalEquipment(null);
+            onPreviewPublicSheet(token);
+          }}
+        />
+      )}
+
+      {/* Equipment Detail Drawer */}
+      {drawerEquipment && (
+        <EquipmentDetailDrawer
+          equipment={drawerEquipment}
+          company={company}
+          refreshTrigger={drawerRefreshKey}
+          onClose={() => setDrawerEquipmentId(null)}
+          onAddIntervention={(eqId) => {
+            setEditingIntervention(null);
+            setInterventionDefaultEquipId(eqId);
+            setInterventionModalOpen(true);
+          }}
+          onEditIntervention={(item) => {
+            setEditingIntervention(item);
+            setInterventionModalOpen(true);
+          }}
+          onDeleteIntervention={(item) => setConfirmDeleteIntervention(item)}
+          onOpenQrModal={(eq) => setQrModalEquipment(eq)}
+          onOpenMaintenanceModal={(eq) => setMaintModalEquipment(eq)}
+        />
+      )}
+
+      {/* Quick Telemetry Update Modal */}
+      {telemetryEquip && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">Actualizar Horómetro y Estado</h3>
+                <p className="text-xs font-mono text-zinc-500">
+                  {telemetryEquip.internalCode} · {telemetryEquip.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTelemetryEquip(null)}
+                className="p-1.5 text-zinc-500 hover:text-zinc-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveTelemetry} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Horómetro Actual (hrs/km)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  required
+                  value={telemetryHours}
+                  onChange={(e) => setTelemetryHours(e.target.value)}
+                  className="w-full px-3 py-2 text-base font-mono font-bold tabular-nums border border-zinc-300 rounded-lg focus:outline-none focus:border-red-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Estado Operativo
+                </label>
+                <select
+                  value={telemetryStatus}
+                  onChange={(e) => setTelemetryStatus(e.target.value as OperationalStatus)}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-red-600"
+                >
+                  <option value="OPERATIVO">Operativo (Verde)</option>
+                  <option value="OPERATIVO_CON_OBSERVACIONES">
+                    Operativo con observaciones (Amarillo)
+                  </option>
+                  <option value="EN_MANTENIMIENTO">En mantenimiento (Azul)</option>
+                  <option value="FUERA_DE_SERVICIO">Fuera de servicio (Rojo)</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTelemetryEquip(null)}
+                  className="px-3.5 py-2 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTelemetry}
+                  className="px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+                >
+                  {savingTelemetry ? 'Actualizando...' : 'Guardar cambio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Client Create/Edit Modal */}
+      {clientModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-900">
+                {editingClient ? 'Editar Cliente' : 'Registrar Nuevo Cliente'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setClientModalOpen(false)}
+                className="p-1.5 text-zinc-500 hover:text-zinc-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveClient} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    Nombre o Razón Social *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={clientForm.name}
+                    onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    RUT / ID Tributario
+                  </label>
+                  <input
+                    type="text"
+                    value={clientForm.taxId}
+                    onChange={(e) => setClientForm({ ...clientForm, taxId: e.target.value })}
+                    className="w-full px-3 py-2 text-sm font-mono border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    Persona de Contacto
+                  </label>
+                  <input
+                    type="text"
+                    value={clientForm.contactName}
+                    onChange={(e) => setClientForm({ ...clientForm, contactName: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Correo</label>
+                  <input
+                    type="email"
+                    value={clientForm.contactEmail}
+                    onChange={(e) =>
+                      setClientForm({ ...clientForm, contactEmail: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Teléfono</label>
+                  <input
+                    type="text"
+                    value={clientForm.contactPhone}
+                    onChange={(e) =>
+                      setClientForm({ ...clientForm, contactPhone: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Dirección</label>
+                  <input
+                    type="text"
+                    value={clientForm.address}
+                    onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Notas</label>
+                  <textarea
+                    rows={2}
+                    value={clientForm.notes}
+                    onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setClientModalOpen(false)}
+                  className="px-4 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingClient}
+                  className="px-5 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+                >
+                  {savingClient ? 'Guardando...' : 'Guardar cliente'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmations (No window.confirm) */}
+      {confirmDeleteEquip && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-zinc-950">Eliminar equipo</h3>
+            <p className="text-sm text-zinc-600">
+              ¿Confirma eliminar el equipo <strong>{confirmDeleteEquip.internalCode}</strong> ({confirmDeleteEquip.name}) junto a su historial y código QR?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteEquip(null)}
+                className="px-4 py-2 text-xs font-medium border border-zinc-300 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteEquipment(confirmDeleteEquip)}
+                className="px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800"
+              >
+                Eliminar definitivamente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteClient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-zinc-950">Eliminar cliente</h3>
+            <p className="text-sm text-zinc-600">
+              ¿Confirma eliminar al cliente <strong>{confirmDeleteClient.name}</strong>? Solo es posible si no tiene equipos asociados.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteClient(null)}
+                className="px-4 py-2 text-xs font-medium border border-zinc-300 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteClient(confirmDeleteClient)}
+                className="px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800"
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteIntervention && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white border border-zinc-200 rounded-xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-red-700 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-base font-bold text-zinc-950">Eliminar registro de intervención</h3>
+                <p className="text-xs font-mono text-zinc-500">
+                  Folio {confirmDeleteIntervention.folioNumber} ·{' '}
+                  {formatDateDisplay(confirmDeleteIntervention.interventionDate)}
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-zinc-700 leading-relaxed">
+              ¿Está seguro de que desea eliminar este registro? Esta acción eliminará el informe y
+              sus fotografías asociadas.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingIntervention}
+                onClick={() => setConfirmDeleteIntervention(null)}
+                className="px-4 py-2 text-xs font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingIntervention}
+                onClick={() => handleDeleteIntervention(confirmDeleteIntervention)}
+                className="px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+              >
+                {deletingIntervention ? 'Eliminando...' : 'Eliminar registro'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
