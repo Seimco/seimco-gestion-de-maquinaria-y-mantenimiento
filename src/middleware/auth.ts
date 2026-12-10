@@ -16,7 +16,11 @@ export interface AuthUser {
   allowedClientIds?: number[] | null;
 }
 
-export const STAFF_ROLES = ['admin', 'manager', 'team'];
+export const STAFF_ROLES = ['admin', 'manager', 'team', 'client'];
+/** Roles whose access can be limited to some clients (Cliente is always limited to its own company). */
+export const SCOPED_ROLES = ['team', 'client'];
+/** Cliente only reads data; these are the only write routes it may call. */
+const CLIENT_WRITE_ALLOWED = new Set(['/api/auth/profile', '/api/auth/change-password']);
 /** Roles that can manage users and the company identity data */
 export const USER_MANAGER_ROLES = ['admin', 'manager'];
 
@@ -75,8 +79,11 @@ export const requireAdminAuth = async (
         mustChangePassword: dbUser.mustChangePassword,
         title: dbUser.title,
         phone: dbUser.phone,
-        allowedClientIds: dbUser.role === 'team' && Array.isArray(dbUser.allowedClientIds) ? dbUser.allowedClientIds : null,
+        allowedClientIds: scopedClientIds(dbUser.role, dbUser.allowedClientIds),
       };
+      if (dbUser.role === 'client' && req.method !== 'GET' && !CLIENT_WRITE_ALLOWED.has(req.path)) {
+        return res.status(403).json({ error: 'El perfil Cliente solo puede consultar información.' });
+      }
       if (dbUser.mustChangePassword && !MUST_CHANGE_ALLOWED.has(req.path)) {
         return res.status(403).json({
           error: 'Debe cambiar su contraseña temporal antes de continuar.',
@@ -99,10 +106,19 @@ export const requireAdminRole = (req: AuthRequest, res: Response, next: NextFunc
   return next();
 };
 
+/** Stored client list for the role: Team may be unrestricted (null); Cliente always gets a list. */
+export function scopedClientIds(role: string, ids: unknown): number[] | null {
+  if (role === 'client') return Array.isArray(ids) ? ids : [];
+  return role === 'team' && Array.isArray(ids) ? ids : null;
+}
+
 /** Client ids the user may access, or null when unrestricted. */
 export function clientScope(req: AuthRequest): Set<number> | null {
+  const role = req.adminUser?.role || '';
+  if (!SCOPED_ROLES.includes(role)) return null;
   const ids = req.adminUser?.allowedClientIds;
-  return req.adminUser?.role === 'team' && Array.isArray(ids) ? new Set(ids) : null;
+  if (role === 'client') return new Set(Array.isArray(ids) ? ids : []);
+  return Array.isArray(ids) ? new Set(ids) : null;
 }
 
 /** True when the client is visible to the user (unknown clients are treated as hidden for restricted users). */

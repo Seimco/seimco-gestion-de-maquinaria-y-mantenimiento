@@ -43,6 +43,7 @@ import {
   clientScope,
   requireAdminAuth,
   requireAdminRole,
+  scopedClientIds,
   STAFF_ROLES,
 } from './src/middleware/auth.ts';
 
@@ -216,7 +217,7 @@ app.post('/api/auth/login', async (req, res) => {
         mustChangePassword: user.mustChangePassword,
         title: user.title,
         phone: user.phone,
-        allowedClientIds: user.role === 'team' && Array.isArray(user.allowedClientIds) ? user.allowedClientIds : null,
+        allowedClientIds: scopedClientIds(user.role, user.allowedClientIds),
       },
     });
   } catch (error: any) {
@@ -661,7 +662,7 @@ app.get('/api/admin/users', requireAdminAuth, requireAdminRole, async (_req, res
   }
 });
 
-const ROLES = ['admin', 'manager', 'team'] as const;
+const ROLES = ['admin', 'manager', 'team', 'client'] as const;
 type Role = (typeof ROLES)[number];
 const isRole = (r: unknown): r is Role => typeof r === 'string' && (ROLES as readonly string[]).includes(r);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -682,6 +683,9 @@ app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req: Aut
       return res.status(400).json({ error: 'La clave temporal debe tener al menos 4 caracteres.' });
     }
     const newRole: Role = isRole(role) ? role : 'team';
+    if (newRole === 'client' && !(Array.isArray(allowedClientIds) && allowedClientIds.length === 1)) {
+      return res.status(400).json({ error: 'Elija la empresa que verá el usuario Cliente.' });
+    }
     if (newRole === 'admin' && req.adminUser?.role !== 'admin') {
       return res.status(403).json({ error: 'Solo un Admin puede crear otro Admin.' });
     }
@@ -694,7 +698,7 @@ app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req: Aut
       fullName,
       passwordHash: hashPassword(password),
       role: newRole,
-      allowedClientIds: newRole === 'team' && Array.isArray(allowedClientIds) ? allowedClientIds : null,
+      allowedClientIds: newRole === 'team' || newRole === 'client' ? scopedClientIds(newRole, allowedClientIds) : null,
     });
     return res.status(201).json(created);
   } catch (error: any) {
@@ -724,6 +728,13 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
     }
     const target = await getUserById(id);
     if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    const finalRole = isRole(role) ? role : target.role;
+    if (finalRole === 'client') {
+      const finalIds = allowedClientIds !== undefined ? allowedClientIds : target.allowedClientIds;
+      if (!(Array.isArray(finalIds) && finalIds.length === 1)) {
+        return res.status(400).json({ error: 'Elija la empresa que verá el usuario Cliente.' });
+      }
+    }
     if (req.adminUser?.role !== 'admin' && (target.role === 'admin' || role === 'admin')) {
       return res.status(403).json({ error: 'Solo un Admin puede modificar perfiles Admin.' });
     }
@@ -752,10 +763,10 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
       // A password set by an administrator is temporary: ask for a new one at next login
       mustChangePassword: typeof password === 'string' ? true : undefined,
       role: isRole(role) ? role : undefined,
-      // Client restriction only applies to Team; any other profile sees every client
+      // Client restriction applies to Team and Cliente; any other profile sees every client
       allowedClientIds:
-        allowedClientIds !== undefined || (isRole(role) && role !== 'team')
-          ? (isRole(role) ? role : target.role) === 'team'
+        allowedClientIds !== undefined || (isRole(role) && role !== 'team' && role !== 'client')
+          ? finalRole === 'team' || finalRole === 'client'
             ? (allowedClientIds ?? null)
             : null
           : undefined,

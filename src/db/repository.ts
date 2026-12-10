@@ -311,7 +311,7 @@ export async function getUserByUsername(username: string) {
   }
 }
 
-export type UserRole = 'admin' | 'manager' | 'team';
+export type UserRole = 'admin' | 'manager' | 'team' | 'client';
 
 /** Login usernames are derived from the e-mail; make one that is not taken. */
 export async function uniqueUsernameFromEmail(email: string) {

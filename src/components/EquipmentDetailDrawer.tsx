@@ -20,6 +20,8 @@ interface EquipmentDetailDrawerProps {
   onAddIntervention: (equipmentId: number) => void;
   onOpenQrModal: (equipment: EquipmentFull) => void;
   onOpenMaintenanceModal: (equipment: EquipmentFull) => void;
+  /** Cliente profile: hide the buttons that change data. */
+  readOnly?: boolean;
 }
 
 export function EquipmentDetailDrawer({
@@ -29,6 +31,7 @@ export function EquipmentDetailDrawer({
   onClose,
   onAddIntervention,
   onOpenQrModal,
+  readOnly = false,
   onOpenMaintenanceModal,
 }: EquipmentDetailDrawerProps) {
   const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
@@ -163,9 +166,10 @@ export function EquipmentDetailDrawer({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className={`grid grid-cols-1 gap-2 ${readOnly ? '' : 'sm:grid-cols-3'}`}>
               <button
                 type="button"
+                hidden={readOnly}
                 onClick={() => onAddIntervention(equipment.id)}
                 className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-sm font-medium bg-red-700 text-white rounded-lg hover:bg-red-800 whitespace-nowrap"
               >
@@ -182,6 +186,7 @@ export function EquipmentDetailDrawer({
               </button>
               <button
                 type="button"
+                hidden={readOnly}
                 onClick={() => onOpenMaintenanceModal(equipment)}
                 className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-sm font-medium bg-white border border-zinc-300 text-zinc-800 rounded-lg hover:bg-zinc-50 whitespace-nowrap"
               >

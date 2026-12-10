@@ -58,7 +58,7 @@ import { InterventionModal } from './InterventionModal.tsx';
 import { MaintenancePlanModal } from './MaintenancePlanModal.tsx';
 import { QrLabelModal } from './QrLabelModal.tsx';
 
-type UserRole = 'admin' | 'manager' | 'team';
+type UserRole = 'admin' | 'manager' | 'team' | 'client';
 type AdminTab = 'equipment' | 'interventions' | 'maintenance' | 'clients' | 'settings' | 'profile';
 type EquipmentViewMode = 'list' | 'icons' | 'gallery';
 type InterventionViewMode = 'list' | 'icons' | 'columns';
@@ -187,11 +187,17 @@ export function AdminDashboard({
   const [savingUser, setSavingUser] = useState(false);
   const isAdmin = currentUser.role === 'admin';
   // Team users limited to some clients cannot create or delete clients
-  const clientRestricted = currentUser.role === 'team' && Array.isArray(currentUser.allowedClientIds);
+  const clientRestricted =
+    currentUser.role === 'client' || (currentUser.role === 'team' && Array.isArray(currentUser.allowedClientIds));
+  // Cliente profile: sees only its own company and cannot create, edit or delete anything
+  const readOnly = currentUser.role === 'client';
   // Admin and Manager manage users and the company identity data; Team does not
   const canManage = currentUser.role === 'admin' || currentUser.role === 'manager';
   const roleLabel = (role: string) =>
-    role === 'manager' ? 'Manager' : role === 'team' ? 'Team' : 'Admin';
+    role === 'manager' ? 'Manager' : role === 'team' ? 'Team' : role === 'client' ? 'Cliente' : 'Admin';
+  /** Client ids to store for a profile: Team keeps its choice, Cliente exactly one company, others none. */
+  const idsForRole = (role: UserRole, ids: number[] | null): number[] | null =>
+    role === 'team' ? ids : role === 'client' ? (Array.isArray(ids) ? ids.slice(0, 1) : []) : null;
 
   // Own profile (technical responsible shown in reports)
   const [profileForm, setProfileForm] = useState({
@@ -783,6 +789,37 @@ export function AdminDashboard({
     );
   }
 
+  /** Cliente profile: the single company whose equipment the user will see. */
+  function renderClientCompany(value: number[] | null, onChange: (v: number[]) => void) {
+    const selected = Array.isArray(value) && value.length > 0 ? value[0] : 0;
+    return (
+      <div className="col-span-full border border-blue-200 rounded-lg p-3 space-y-2 bg-blue-50/40">
+        <label htmlFor="client-company" className="block text-xs font-semibold text-zinc-800">
+          Empresa que puede ver *
+        </label>
+        <select
+          id="client-company"
+          required
+          value={selected || ''}
+          onChange={(e) => onChange(Number(e.target.value) ? [Number(e.target.value)] : [])}
+          className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
+        >
+          <option value="" disabled>
+            Selecciona la empresa del cliente
+          </option>
+          {clients.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-zinc-600">
+          Solo verá los equipos, intervenciones, mantenciones e informes de esta empresa, sin poder crear, editar ni eliminar.
+        </p>
+      </div>
+    );
+  }
+
   function openEditUser(u: AdminUser) {
     setEditUserError('');
     setEditUser({
@@ -812,7 +849,7 @@ export function AdminDashboard({
           phone: editUser.phone,
           role: editUser.role,
           isActive: editUser.isActive,
-          allowedClientIds: editUser.role === 'team' ? editUser.allowedClientIds : null,
+          allowedClientIds: idsForRole(editUser.role, editUser.allowedClientIds),
         },
       });
       setEditUser(null);
@@ -964,6 +1001,7 @@ export function AdminDashboard({
                 setActionMenu(null);
                 void openEditIntervention(row);
               }}
+              hidden={readOnly}
               className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
             >
               <Pencil className="w-4 h-4 text-zinc-500" />
@@ -975,6 +1013,7 @@ export function AdminDashboard({
                 setActionMenu(null);
                 setConfirmDeleteIntervention(row);
               }}
+              hidden={readOnly}
               className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 text-red-700 border-t border-zinc-100"
             >
               <Trash2 className="w-4 h-4" />
@@ -1167,7 +1206,7 @@ export function AdminDashboard({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {activeTab === 'clients' ? (
+            {readOnly ? null : activeTab === 'clients' ? (
               clientRestricted ? null : <button
                 type="button"
                 onClick={openNewClientModal}
@@ -1583,6 +1622,7 @@ export function AdminDashboard({
                                         setInterventionDefaultEquipId(item.id);
                                         setInterventionModalOpen(true);
                                       }}
+                                      hidden={readOnly}
                                       className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
                                     >
                                       <ClipboardPlus className="w-4 h-4 text-zinc-500" />
@@ -1606,6 +1646,7 @@ export function AdminDashboard({
                                         setEditingEquipment(item);
                                         setEquipmentModalOpen(true);
                                       }}
+                                      hidden={readOnly}
                                       className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
                                     >
                                       <Pencil className="w-4 h-4 text-zinc-500" />
@@ -1617,6 +1658,7 @@ export function AdminDashboard({
                                         setActionMenu(null);
                                         setConfirmDeleteEquip(item);
                                       }}
+                                      hidden={readOnly}
                                       className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 text-red-700 border-t border-zinc-100"
                                     >
                                       <Trash2 className="w-4 h-4" />
@@ -1723,6 +1765,7 @@ export function AdminDashboard({
                                 setInterventionModalOpen(true);
                               }}
                               className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
+                              hidden={readOnly}
                               title="Registrar intervención"
                             >
                               <ClipboardPlus className="w-3.5 h-3.5" />
@@ -1742,6 +1785,7 @@ export function AdminDashboard({
                                 setEquipmentModalOpen(true);
                               }}
                               className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                              hidden={readOnly}
                               title="Editar equipo"
                             >
                               <Pencil className="w-3.5 h-3.5" />
@@ -1750,6 +1794,7 @@ export function AdminDashboard({
                               type="button"
                               onClick={() => setConfirmDeleteEquip(item)}
                               className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                              hidden={readOnly}
                               title="Eliminar equipo"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1874,6 +1919,7 @@ export function AdminDashboard({
                                   setInterventionModalOpen(true);
                                 }}
                                 className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
+                                hidden={readOnly}
                                 title="Registrar intervención"
                               >
                                 <ClipboardPlus className="w-4 h-4" />
@@ -1893,6 +1939,7 @@ export function AdminDashboard({
                                   setEquipmentModalOpen(true);
                                 }}
                                 className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                hidden={readOnly}
                                 title="Editar equipo"
                               >
                                 <Pencil className="w-4 h-4" />
@@ -1901,6 +1948,7 @@ export function AdminDashboard({
                                 type="button"
                                 onClick={() => setConfirmDeleteEquip(item)}
                                 className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                hidden={readOnly}
                                 title="Eliminar equipo"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -2346,7 +2394,7 @@ export function AdminDashboard({
                       <th className="py-3 px-4 text-right whitespace-nowrap">Intervalo</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Próximo Horómetro</th>
                       <th className="py-3 px-4 whitespace-nowrap">Restante / Estado</th>
-                      <th className="py-3 px-4 text-right">Mantención</th>
+                      <th className={`py-3 px-4 text-right ${readOnly ? 'hidden' : ''}`}>Mantención</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 text-sm">
@@ -2393,7 +2441,7 @@ export function AdminDashboard({
                               </span>
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <td className={`py-3 px-4 text-right whitespace-nowrap ${readOnly ? 'hidden' : ''}`}>
                             <button
                               type="button"
                               onClick={() => setMaintModalEquipment(eq)}
@@ -2453,6 +2501,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => openEditClientModal(c)}
+                        hidden={readOnly}
                         className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
                         title="Editar cliente"
                       >
@@ -2595,6 +2644,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => openEditClientModal(c)}
+                        hidden={readOnly}
                           className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
                           title="Editar cliente"
                         >
@@ -2820,7 +2870,8 @@ export function AdminDashboard({
                 <p className="text-xs text-zinc-600 mt-0.5">
                   Cada persona ingresa con su correo y su propia contraseña. Entrégale una clave temporal: en su primer
                   ingreso el sistema le pedirá crear su contraseña. <strong>Admin</strong> y <strong>Manager</strong>{' '}
-                  gestionan usuarios y datos de la empresa; <strong>Team</strong> opera equipos, clientes e intervenciones.
+                  gestionan usuarios y datos de la empresa; <strong>Team</strong> opera equipos, clientes e intervenciones;{' '}
+                  <strong>Cliente</strong> solo consulta los equipos, intervenciones e informes de su propia empresa.
                 </p>
               </div>
 
@@ -2861,14 +2912,22 @@ export function AdminDashboard({
                             {u.email}
                             {u.title ? ` · ${u.title}` : ''}
                             {u.phone ? ` · ${u.phone}` : ''}
-                            {u.role === 'team' && Array.isArray(u.allowedClientIds)
-                              ? ` · ${u.allowedClientIds.length} ${u.allowedClientIds.length === 1 ? 'cliente asignado' : 'clientes asignados'}`
-                              : ''}
+                            {u.role === 'client'
+                              ? ` · ${clients.find((c) => c.id === u.allowedClientIds?.[0])?.name || 'Sin empresa asignada'}`
+                              : u.role === 'team' && Array.isArray(u.allowedClientIds)
+                                ? ` · ${u.allowedClientIds.length} ${u.allowedClientIds.length === 1 ? 'cliente asignado' : 'clientes asignados'}`
+                                : ''}
                           </span>
                         </span>
                       </span>
                       <span className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-zinc-50 text-zinc-700 border-zinc-200">
+                        <span
+                          className={`w-16 text-center px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                            u.role === 'client'
+                              ? 'bg-blue-50 text-blue-800 border-blue-200'
+                              : 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                          }`}
+                        >
                           {roleLabel(u.role)}
                         </span>
                         {u.mustChangePassword && (
@@ -2877,7 +2936,7 @@ export function AdminDashboard({
                           </span>
                         )}
                         <span
-                          className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                          className={`w-16 text-center px-2 py-0.5 text-[11px] font-semibold rounded border ${
                             active
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                               : 'bg-zinc-100 text-zinc-600 border-zinc-200'
@@ -2923,16 +2982,24 @@ export function AdminDashboard({
                   />
                   <select
                     value={newAdminForm.role}
-                    onChange={(e) => setNewAdminForm({ ...newAdminForm, role: e.target.value as UserRole })}
+                    onChange={(e) => {
+                      const role = e.target.value as UserRole;
+                      setNewAdminForm({ ...newAdminForm, role, allowedClientIds: idsForRole(role, role === 'team' ? null : newAdminForm.allowedClientIds) });
+                    }}
                     className="px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
                     aria-label="Perfil"
                   >
                     <option value="team">Perfil: Team</option>
+                    <option value="client">Perfil: Cliente</option>
                     <option value="manager">Perfil: Manager</option>
                     {isAdmin && <option value="admin">Perfil: Admin</option>}
                   </select>
                   {newAdminForm.role === 'team' &&
                     renderClientAccess(newAdminForm.allowedClientIds, (v) =>
+                      setNewAdminForm({ ...newAdminForm, allowedClientIds: v })
+                    )}
+                  {newAdminForm.role === 'client' &&
+                    renderClientCompany(newAdminForm.allowedClientIds, (v) =>
                       setNewAdminForm({ ...newAdminForm, allowedClientIds: v })
                     )}
                 </div>
@@ -3167,12 +3234,23 @@ export function AdminDashboard({
                 <label className="block text-xs font-medium text-zinc-700 mb-1">Perfil</label>
                 <select
                   value={editUser.role}
-                  onChange={(e) => setEditUser({ ...editUser, role: e.target.value as UserRole })}
+                  onChange={(e) => {
+                    const role = e.target.value as UserRole;
+                    setEditUser({
+                      ...editUser,
+                      role,
+                      allowedClientIds:
+                        role === 'team'
+                          ? editUser.role === 'team' ? editUser.allowedClientIds : null
+                          : idsForRole(role, editUser.allowedClientIds),
+                    });
+                  }}
                   className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
                 >
                   {isAdmin && <option value="admin">Admin</option>}
                   <option value="manager">Manager</option>
                   <option value="team">Team</option>
+                  <option value="client">Cliente</option>
                 </select>
               </div>
               <div>
@@ -3188,6 +3266,8 @@ export function AdminDashboard({
               </div>
               {editUser.role === 'team' &&
                 renderClientAccess(editUser.allowedClientIds, (v) => setEditUser({ ...editUser, allowedClientIds: v }))}
+              {editUser.role === 'client' &&
+                renderClientCompany(editUser.allowedClientIds, (v) => setEditUser({ ...editUser, allowedClientIds: v }))}
             </div>
             <div className="flex flex-wrap gap-2 pt-3 border-t border-zinc-100">
               <button
@@ -3288,7 +3368,7 @@ export function AdminDashboard({
       )}
 
       {/* Equipment Create/Edit Modal */}
-      {equipmentModalOpen && (
+      {equipmentModalOpen && !readOnly && (
         <EquipmentFormModal
           clients={clients}
           initialEquipment={editingEquipment}
@@ -3301,7 +3381,7 @@ export function AdminDashboard({
       )}
 
       {/* Intervention Create/Edit Modal */}
-      {interventionModalOpen && (
+      {interventionModalOpen && !readOnly && (
         <InterventionModal
           equipmentList={sortedEquipment}
           company={reportCompany}
@@ -3316,7 +3396,7 @@ export function AdminDashboard({
       )}
 
       {/* Maintenance Plan Modal */}
-      {maintModalEquipment && (
+      {maintModalEquipment && !readOnly && (
         <MaintenancePlanModal
           equipment={maintModalEquipment}
           onClose={() => setMaintModalEquipment(null)}
@@ -3351,11 +3431,12 @@ export function AdminDashboard({
           }}
           onOpenQrModal={(eq) => setQrModalEquipment(eq)}
           onOpenMaintenanceModal={(eq) => setMaintModalEquipment(eq)}
+          readOnly={readOnly}
         />
       )}
 
       {/* Quick Telemetry Update Modal */}
-      {telemetryEquip && (
+      {telemetryEquip && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
@@ -3427,7 +3508,7 @@ export function AdminDashboard({
       )}
 
       {/* Client Create/Edit Modal */}
-      {clientModalOpen && (
+      {clientModalOpen && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="w-full max-w-lg bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
