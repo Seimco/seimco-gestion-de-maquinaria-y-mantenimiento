@@ -7,6 +7,12 @@
 }
 
 @layer base {
+  html,
+  body {
+    /* The admin panel has its own pull-to-refresh; avoid the browser's native reload */
+    overscroll-behavior-y: contain;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #f4f4f5;

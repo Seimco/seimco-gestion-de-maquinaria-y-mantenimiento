@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Camera,
@@ -13,13 +13,16 @@ import {
   List,
   LogOut,
   Menu,
+  MoreHorizontal,
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   Settings,
   Trash2,
   Truck,
+  UserRound,
   Users,
   Wrench,
   X,
@@ -46,7 +49,7 @@ import { InterventionModal } from './InterventionModal.tsx';
 import { MaintenancePlanModal } from './MaintenancePlanModal.tsx';
 import { QrLabelModal } from './QrLabelModal.tsx';
 
-type AdminTab = 'equipment' | 'interventions' | 'maintenance' | 'clients' | 'settings';
+type AdminTab = 'equipment' | 'interventions' | 'maintenance' | 'clients' | 'settings' | 'profile';
 type EquipmentViewMode = 'list' | 'icons' | 'gallery';
 type InterventionViewMode = 'list' | 'icons' | 'columns';
 
@@ -171,6 +174,15 @@ export function AdminDashboard({
     useState<InterventionRecord | null>(null);
   const [deletingIntervention, setDeletingIntervention] = useState(false);
   const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
+  const [actionMenu, setActionMenu] = useState<{ id: number; top: number; right: number; up: boolean } | null>(null);
+  const actionMenuId = actionMenu?.id ?? null;
+
+  // Pull-to-refresh (touch screens): drag down from the top of the page to reload data
+  const [pullDistance, setPullDistance] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const pullStartY = useRef<number | null>(null);
+  const pullDistanceRef = useRef(0);
+  const PULL_THRESHOLD = 70;
 
   const loadDashboard = useCallback(async () => {
     setBannerError('');
@@ -207,6 +219,72 @@ export function AdminDashboard({
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  const refreshAll = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadDashboard(),
+        activeTab === 'settings' ? loadAdminUsers() : Promise.resolve(),
+      ]);
+      setDrawerRefreshKey((k) => k + 1);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadDashboard, loadAdminUsers, activeTab]);
+
+  useEffect(() => {
+    const anyModalOpen = () => document.querySelector('.fixed.inset-0') !== null;
+    function onTouchStart(e: TouchEvent) {
+      if (window.scrollY > 0 || refreshing || anyModalOpen()) {
+        pullStartY.current = null;
+        return;
+      }
+      pullStartY.current = e.touches[0].clientY;
+    }
+    function onTouchMove(e: TouchEvent) {
+      if (pullStartY.current === null) return;
+      const delta = e.touches[0].clientY - pullStartY.current;
+      if (delta <= 0 || window.scrollY > 0) {
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+        return;
+      }
+      const d = Math.min(delta * 0.5, 110);
+      pullDistanceRef.current = d;
+      setPullDistance(d);
+    }
+    function onTouchEnd() {
+      if (pullStartY.current === null) return;
+      pullStartY.current = null;
+      const d = pullDistanceRef.current;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      if (d >= PULL_THRESHOLD) refreshAll();
+    }
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd);
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [refreshAll, refreshing]);
+
+  // Close the row action menu when clicking anywhere else
+  useEffect(() => {
+    if (actionMenuId === null) return;
+    const close = () => setActionMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [actionMenuId]);
 
   useEffect(() => {
     if (activeTab === 'settings') {
@@ -488,7 +566,7 @@ export function AdminDashboard({
     { id: 'interventions', label: 'Intervenciones', icon: ClipboardList },
     { id: 'maintenance', label: 'Mantenciones', icon: Wrench },
     { id: 'clients', label: 'Clientes', icon: Building2 },
-    { id: 'settings', label: 'Empresa y Acceso', icon: Settings },
+    { id: 'settings', label: 'Administradores', icon: Settings },
   ];
 
   const tabTitles: Record<AdminTab, string> = {
@@ -496,7 +574,8 @@ export function AdminDashboard({
     interventions: 'Registro de Intervenciones y Mantenimiento',
     maintenance: 'Control de Próximas Mantenciones',
     clients: 'Administración de Clientes y Empresas',
-    settings: 'Configuración Corporativa y Administradores',
+    settings: 'Administradores Autorizados',
+    profile: 'Mi Perfil',
   };
 
   return (
@@ -532,10 +611,22 @@ export function AdminDashboard({
         </nav>
 
         <div className="p-4 border-t border-zinc-800 space-y-3">
-          <div className="text-xs">
-            <div className="font-semibold text-white truncate">{currentUser.fullName}</div>
-            <div className="text-zinc-400 truncate">{currentUser.email}</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className={`w-full flex items-center gap-3 p-2 rounded-lg text-left text-xs transition-colors ${
+              activeTab === 'profile' ? 'bg-zinc-900' : 'hover:bg-zinc-900'
+            }`}
+            title="Ver mi perfil"
+          >
+            <span className="w-8 h-8 rounded-full bg-red-700 text-white flex items-center justify-center shrink-0">
+              <UserRound className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block font-semibold text-white truncate">{currentUser.fullName}</span>
+              <span className="block text-zinc-400 truncate">{currentUser.email}</span>
+            </span>
+          </button>
           <button
             type="button"
             onClick={onLogout}
@@ -589,7 +680,25 @@ export function AdminDashboard({
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-zinc-800">
+            <div className="p-4 border-t border-zinc-800 space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('profile');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 p-2 rounded-lg text-left text-xs ${
+                  activeTab === 'profile' ? 'bg-zinc-900' : 'hover:bg-zinc-900'
+                }`}
+              >
+                <span className="w-8 h-8 rounded-full bg-red-700 text-white flex items-center justify-center shrink-0">
+                  <UserRound className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-semibold text-white truncate">{currentUser.fullName}</span>
+                  <span className="block text-zinc-400 truncate">{currentUser.email}</span>
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
@@ -645,7 +754,7 @@ export function AdminDashboard({
                 <ClipboardPlus className="w-4 h-4" />
                 Registrar intervención
               </button>
-            ) : (
+            ) : activeTab === 'profile' || activeTab === 'settings' ? null : (
               <button
                 type="button"
                 onClick={() => {
@@ -660,6 +769,25 @@ export function AdminDashboard({
             )}
           </div>
         </header>
+
+        {(pullDistance > 0 || refreshing) && (
+          <div
+            className="lg:hidden flex items-end justify-center overflow-hidden text-zinc-500"
+            style={{ height: refreshing ? 44 : pullDistance }}
+          >
+            <div className="pb-2 flex items-center gap-2 text-xs font-medium">
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? 'animate-spin text-red-700' : ''}`}
+                style={refreshing ? undefined : { transform: `rotate(${pullDistance * 3}deg)` }}
+              />
+              {refreshing
+                ? 'Actualizando...'
+                : pullDistance >= PULL_THRESHOLD
+                  ? 'Suelta para actualizar'
+                  : 'Desliza para actualizar'}
+            </div>
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
           {bannerError && (
@@ -849,37 +977,39 @@ export function AdminDashboard({
                   </button>
                 </div>
               ) : equipmentViewMode === 'list' ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto lg:overflow-visible">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-600">
-                        <th className="py-3 px-4 whitespace-nowrap">Código</th>
-                        <th className="py-3 px-4">Equipo / Categoría</th>
-                        <th className="py-3 px-4">Cliente Propietario</th>
-                        <th className="py-3 px-4">Marca / Modelo / Serie</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro</th>
-                        <th className="py-3 px-4 w-[100px] h-[51.893379px] text-center whitespace-nowrap">
-                          Últ. / Próx. Mant.
+                        <th className="py-3 px-4">Equipo</th>
+                        <th className="py-3 px-3 hidden md:table-cell">Cliente</th>
+                        <th className="py-3 px-3 hidden xl:table-cell">Marca / Modelo</th>
+                        <th className="py-3 px-3 text-right whitespace-nowrap hidden sm:table-cell">Horómetro</th>
+                        <th className="py-3 px-3 hidden sm:table-cell whitespace-nowrap">Mantención</th>
+                        <th className="py-3 px-3 whitespace-nowrap">Estado</th>
+                        <th className="py-3 px-2 w-10">
+                          <span className="sr-only">Acciones</span>
                         </th>
-                        <th className="py-3 px-4 text-center whitespace-nowrap">Estado</th>
-                        <th className="py-3 px-4 text-center whitespace-nowrap">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 text-sm">
-                      {filteredEquipment.map((item, idx) => {
+                      {filteredEquipment.map((item) => {
                         const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
                         const maintHealth = computeMaintenanceHealth(
                           item.currentHourMeter,
                           item.maintenance
                         );
+                        const menuOpen = actionMenuId === item.id;
                         return (
-                          <tr key={item.id} className="hover:bg-zinc-50/80 transition-colors">
-                            <td className="py-3 px-4 font-mono font-bold text-xs text-zinc-950 whitespace-nowrap">
-                              {item.internalCode}
-                            </td>
-                            <td className="py-3 px-4">
+                          <tr
+                            key={item.id}
+                            onClick={() => setDrawerEquipmentId(item.id)}
+                            className="hover:bg-zinc-50 transition-colors cursor-pointer"
+                            title="Ver ficha e historial"
+                          >
+                            <td className="py-3 pl-4 pr-2">
                               <div className="flex items-center gap-3">
-                                <div className="w-12 h-9 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
+                                <div className="hidden sm:flex w-12 h-9 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 items-center justify-center">
                                   {item.photoUrl ? (
                                     <img
                                       src={item.photoUrl}
@@ -892,33 +1022,48 @@ export function AdminDashboard({
                                   )}
                                 </div>
                                 <div className="min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => setDrawerEquipmentId(item.id)}
-                                    className="font-semibold text-zinc-900 hover:text-red-700 text-left block truncate max-w-[220px]"
-                                  >
+                                  <div className="font-mono font-bold text-[11px] text-red-700">
+                                    {item.internalCode}
+                                  </div>
+                                  <div className="font-semibold text-zinc-900 leading-snug">
                                     {item.name}
-                                  </button>
+                                  </div>
                                   <div className="text-xs text-zinc-500">
                                     {item.category}
                                     {item.manufactureYear ? ` · ${item.manufactureYear}` : ''}
                                   </div>
+                                  <div className="text-xs text-zinc-500 md:hidden">
+                                    {item.client?.name || ''}
+                                  </div>
+                                  <div className="text-xs font-mono text-zinc-700 sm:hidden mt-0.5">
+                                    {formatHourMeter(item.currentHourMeter)} h ·{' '}
+                                    <span className={maintHealth.textClass}>
+                                      {maintHealth.status === 'VENCIDO'
+                                        ? 'Mant. vencida'
+                                        : maintHealth.status === 'PROXIMO'
+                                          ? 'Mant. próxima'
+                                          : 'Mant. vigente'}
+                                    </span>
+                                  </div>
                                 </div>
                               </div>
                             </td>
-                            <td className="py-3 px-4 text-xs font-medium text-zinc-800">
+                            <td className="py-3 px-3 text-xs font-medium text-zinc-800 hidden md:table-cell">
                               {item.client?.name || '—'}
                             </td>
-                            <td className="py-3 px-4 text-xs">
+                            <td className="py-3 px-3 text-xs hidden xl:table-cell">
                               <div className="font-medium text-zinc-900">
                                 {item.brand} {item.model}
                               </div>
-                              <div className="font-mono text-zinc-500">S/N: {item.serialNumber}</div>
+                              <div className="font-mono text-zinc-500 break-all">
+                                S/N: {item.serialNumber}
+                              </div>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <td className="py-3 px-3 text-right whitespace-nowrap hidden sm:table-cell">
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setTelemetryEquip(item);
                                   setTelemetryHours(String(item.currentHourMeter));
                                   setTelemetryStatus(item.operationalStatus);
@@ -930,14 +1075,9 @@ export function AdminDashboard({
                                 {formatHourMeter(item.currentHourMeter)}
                               </button>
                             </td>
-                            <td
-                              className={`py-3 px-4 text-xs whitespace-nowrap ${
-                                idx === 0 ? 'w-[179.797791px] h-[64.044113px] text-center' : ''
-                              }`}
-                            >
-                              <div className="font-mono text-zinc-600 tabular-nums">
-                                Últ: {formatDateDisplay(item.maintenance?.lastMaintenanceDate)} (
-                                {formatHourMeter(item.maintenance?.lastMaintenanceHours)})
+                            <td className="py-3 px-3 text-xs whitespace-nowrap hidden sm:table-cell">
+                              <div className="font-mono text-zinc-500 tabular-nums">
+                                Últ: {formatDateDisplay(item.maintenance?.lastMaintenanceDate)}
                               </div>
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="font-mono font-semibold text-zinc-900 tabular-nums">
@@ -954,62 +1094,97 @@ export function AdminDashboard({
                                 </span>
                               </div>
                             </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
+                            <td className="py-3 px-3">
                               <span
                                 className={`inline-block px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                               >
                                 {statusMeta.shortLabel}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
+                            <td className="py-3 px-2 text-right">
+                              <div className="relative inline-block">
                                 <button
                                   type="button"
-                                  onClick={() => setDrawerEquipmentId(item.id)}
-                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                  title="Ver ficha e historial"
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingIntervention(null);
-                                    setInterventionDefaultEquipId(item.id);
-                                    setInterventionModalOpen(true);
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (menuOpen) {
+                                      setActionMenu(null);
+                                      return;
+                                    }
+                                    const r = e.currentTarget.getBoundingClientRect();
+                                    const up = window.innerHeight - r.bottom < 200;
+                                    setActionMenu({
+                                      id: item.id,
+                                      top: up ? r.top - 4 : r.bottom + 4,
+                                      right: window.innerWidth - r.right,
+                                      up,
+                                    });
                                   }}
-                                  className="p-1.5 text-zinc-600 hover:text-red-700 hover:bg-red-50 rounded"
-                                  title="Registrar intervención"
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                                  title="Más acciones"
+                                  aria-label="Más acciones"
                                 >
-                                  <ClipboardPlus className="w-4 h-4" />
+                                  <MoreHorizontal className="w-5 h-5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setQrModalEquipment(item)}
-                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                  title="Código QR y etiqueta"
-                                >
-                                  <QrCode className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingEquipment(item);
-                                    setEquipmentModalOpen(true);
-                                  }}
-                                  className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
-                                  title="Editar equipo"
-                                >
-                                  <Pencil className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteEquip(item)}
-                                  className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
-                                  title="Eliminar equipo"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                {menuOpen && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      top: actionMenu!.top,
+                                      right: actionMenu!.right,
+                                      transform: actionMenu!.up ? 'translateY(-100%)' : undefined,
+                                    }}
+                                    className="fixed z-40 w-56 bg-white border border-zinc-200 rounded-lg shadow-lg py-1 text-left text-sm"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionMenu(null);
+                                        setEditingIntervention(null);
+                                        setInterventionDefaultEquipId(item.id);
+                                        setInterventionModalOpen(true);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
+                                    >
+                                      <ClipboardPlus className="w-4 h-4 text-zinc-500" />
+                                      Registrar intervención
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionMenu(null);
+                                        setQrModalEquipment(item);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
+                                    >
+                                      <QrCode className="w-4 h-4 text-zinc-500" />
+                                      Código QR y etiqueta
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionMenu(null);
+                                        setEditingEquipment(item);
+                                        setEquipmentModalOpen(true);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 text-zinc-800"
+                                    >
+                                      <Pencil className="w-4 h-4 text-zinc-500" />
+                                      Editar equipo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionMenu(null);
+                                        setConfirmDeleteEquip(item);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 text-red-700 border-t border-zinc-100"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                      Eliminar equipo
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1892,7 +2067,20 @@ export function AdminDashboard({
                 return (
                   <div
                     key={c.id}
-                    className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setClientFilter(c.id);
+                      setActiveTab('equipment');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        setClientFilter(c.id);
+                        setActiveTab('equipment');
+                      }
+                    }}
+                    title={`Ver equipos de ${c.name}`}
+                    className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-red-300 hover:shadow-md transition-all"
                   >
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
@@ -1917,17 +2105,10 @@ export function AdminDashboard({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-100">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setClientFilter(c.id);
-                          setActiveTab('equipment');
-                        }}
-                        className="text-xs font-semibold text-red-700 hover:text-red-800"
-                      >
+                      <span className="text-xs font-semibold text-red-700">
                         Ver equipos ({countEq})
-                      </button>
-                      <div className="flex items-center gap-1">
+                      </span>
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => openEditClientModal(c)}
@@ -1953,9 +2134,43 @@ export function AdminDashboard({
           )}
 
           {/* TAB 5: COMPANY SETTINGS & ADMIN USERS */}
-          {activeTab === 'settings' && (
+          {activeTab === 'profile' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <section className="lg:col-span-7 bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+              <section className="lg:col-span-4 bg-white border border-zinc-200 rounded-xl p-6 space-y-5 self-start">
+                <div className="flex items-center gap-4">
+                  <span className="w-14 h-14 rounded-full bg-red-700 text-white flex items-center justify-center shrink-0">
+                    <UserRound className="w-7 h-7" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-bold text-zinc-950 truncate">{currentUser.fullName}</h2>
+                    <div className="text-xs text-zinc-500">Administrador</div>
+                  </div>
+                </div>
+                <dl className="text-sm divide-y divide-zinc-100 border-t border-zinc-100">
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-zinc-500">Usuario</dt>
+                    <dd className="font-mono text-zinc-900 truncate">@{currentUser.username}</dd>
+                  </div>
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-zinc-500">Correo</dt>
+                    <dd className="text-zinc-900 truncate">{currentUser.email}</dd>
+                  </div>
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-zinc-500">Empresa</dt>
+                    <dd className="text-zinc-900 truncate">{company?.companyName || '—'}</dd>
+                  </div>
+                </dl>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium border border-zinc-300 text-zinc-700 rounded-lg hover:bg-zinc-50"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Cerrar sesión
+                </button>
+              </section>
+
+              <section className="lg:col-span-8 bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-zinc-950">
                     Empresa Administradora (Etiquetas QR y Reportes)
@@ -2075,8 +2290,12 @@ export function AdminDashboard({
                   </div>
                 </form>
               </section>
+            </div>
+          )}
 
-              <section className="lg:col-span-5 bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
+          {activeTab === 'settings' && (
+            <div className="max-w-2xl">
+              <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
                 <div>
                   <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
                     <Users className="w-4 h-4 text-red-700" />
