@@ -52,6 +52,12 @@ fs.writeFileSync(
       version: 3,
       routes: [
         { src: '^/api/(.*)$', dest: '/api' },
+        // Hashed build files never change: let browsers keep them for a year
+        {
+          src: '^/assets/(.*)$',
+          headers: { 'cache-control': 'public, max-age=31536000, immutable' },
+          continue: true,
+        },
         { handle: 'filesystem' },
         { src: '/(.*)', dest: '/index.html' },
       ],

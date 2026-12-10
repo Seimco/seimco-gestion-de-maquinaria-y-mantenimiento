@@ -303,15 +303,13 @@ export function AdminDashboard({
     loadDashboard();
   }, [loadDashboard]);
 
-  // Keep notifications fresh: every 2 minutes, while the page is visible, reload
-  // equipment and interventions only (other state may be mid-edit in a form).
+  // Keep notifications fresh: every 2 minutes, while the page is visible, fetch only
+  // the recent interventions (a few KB; equipment and other state stay as they are).
   useEffect(() => {
     const id = window.setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const data = await apiRequest<{ equipment: EquipmentFull[]; interventions: InterventionRecord[] }>('/api/admin/dashboard');
-        setEquipment(data.equipment);
-        setInterventions(data.interventions);
+        setInterventions(await apiRequest<InterventionRecord[]>('/api/admin/interventions/recent'));
       } catch {
         // silent: the next manual refresh shows any error
       }

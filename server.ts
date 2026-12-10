@@ -18,6 +18,8 @@ import {
   getAuthSetupStatus,
   getCompanySettings,
   getPublicEquipmentByQrToken,
+  getEquipmentPhotoData,
+  getInterventionPhotoData,
   getUserByEmail,
   getEquipmentClientId,
   getInterventionClientId,
@@ -37,6 +39,7 @@ import {
   updateMaintenancePlan,
 } from './src/db/repository.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
+import { decodeDataUrl, md5, verifyEquipmentPhoto, verifyInterventionPhoto } from './src/lib/photoLinks.ts';
 import {
   AuthRequest,
   canSeeClient,
@@ -63,6 +66,47 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '15mb' }));
+
+// ---------- Photos (signed, cacheable links; see src/lib/photoLinks.ts) ----------
+const PHOTO_CACHE = 'public, max-age=31536000, s-maxage=31536000, immutable';
+
+function sendPhoto(res: express.Response, stored: string | null, cache: string) {
+  if (!stored) return res.status(404).end();
+  if (!stored.startsWith('data:')) return res.redirect(302, stored);
+  const decoded = decodeDataUrl(stored);
+  if (!decoded) return res.status(404).end();
+  res.setHeader('Content-Type', decoded.type);
+  res.setHeader('Cache-Control', cache);
+  return res.end(decoded.body);
+}
+
+app.get('/api/photo/e/:id/:version/:sig', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || !verifyEquipmentPhoto(id, req.params.version, req.params.sig)) {
+      return res.status(404).end();
+    }
+    const stored = await getEquipmentPhotoData(id);
+    // An old link (photo replaced since) still works but is not cached for long
+    const current = stored?.startsWith('data:') ? md5(stored) === req.params.version : true;
+    return sendPhoto(res, stored, current ? PHOTO_CACHE : 'public, max-age=60');
+  } catch {
+    return res.status(500).end();
+  }
+});
+
+app.get('/api/photo/i/:id/:sig', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || !verifyInterventionPhoto(id, req.params.sig)) {
+      return res.status(404).end();
+    }
+    // Intervention photos never change: editing replaces them with new rows (new ids)
+    return sendPhoto(res, await getInterventionPhotoData(id), PHOTO_CACHE);
+  } catch {
+    return res.status(500).end();
+  }
+});
 
 // ---------- Public Read-Only QR Endpoint (Zero navigation leakage) ----------
 app.get('/api/public/qr/:token', async (req, res) => {
@@ -249,6 +293,19 @@ app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) 
     });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al cargar panel administrativo.' });
+  }
+});
+
+// Light refresh for notifications: recent interventions only (no equipment, no photos)
+app.get('/api/admin/interventions/recent', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const [recent, equipmentClientIds] = await Promise.all([listRecentInterventions(), clientScope(req) ? getAllEquipmentFull() : Promise.resolve(null)]);
+    const scope = clientScope(req);
+    if (!scope || !equipmentClientIds) return res.json(recent);
+    const visible = new Set(equipmentClientIds.filter((e) => scope.has(e.clientId)).map((e) => e.id));
+    return res.json(recent.filter((i) => visible.has(i.equipmentId)));
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar intervenciones recientes.' });
   }
 });
 
@@ -885,6 +942,11 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    // Hashed build files never change: cache them for a year. index.html stays fresh.
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '365d' })
+    );
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

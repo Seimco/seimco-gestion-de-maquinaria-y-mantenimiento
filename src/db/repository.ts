@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
-import { count, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import {
+  equipmentPhotoPath,
+  interventionPhotoIdFromLink,
+  interventionPhotoPath,
+  isEquipmentPhotoLink,
+  publicEquipmentPhoto,
+} from '../lib/photoLinks.ts';
 import { db } from './index.ts';
 import {
   clientes,
@@ -596,25 +603,33 @@ export async function deleteClient(id: number) {
 export async function getAllEquipmentFull() {
   try {
     await ensureSeeded();
-    const eqRows = await db.select().from(equipos).orderBy(desc(equipos.createdAt));
-    const clRows = await db.select().from(clientes);
-    const mtRows = await db.select().from(mantenciones);
-    const qrRows = await db.select().from(codigosQr);
-    const intRows = await db
-      .select()
-      .from(intervenciones)
-      .orderBy(desc(intervenciones.interventionDate), desc(intervenciones.id));
+    // Photos are not sent inline: only a fingerprint, turned into a cacheable link below
+    const { photoUrl: _photo, ...eqColumns } = getTableColumns(equipos);
+    const [eqRows, clRows, mtRows, qrRows, intCounts] = await Promise.all([
+      db
+        .select({
+          ...eqColumns,
+          photoRef: sql<string>`case when ${equipos.photoUrl} like 'data:%' then 'data:' || md5(${equipos.photoUrl}) else coalesce(${equipos.photoUrl}, '') end`,
+        })
+        .from(equipos)
+        .orderBy(desc(equipos.createdAt)),
+      db.select().from(clientes),
+      db.select().from(mantenciones),
+      db.select().from(codigosQr),
+      db
+        .select({ equipmentId: intervenciones.equipmentId, n: count() })
+        .from(intervenciones)
+        .groupBy(intervenciones.equipmentId),
+    ]);
 
     const clientMap = new Map(clRows.map((c) => [c.id, c]));
     const maintMap = new Map(mtRows.map((m) => [m.equipmentId, m]));
     const qrMap = new Map(qrRows.map((q) => [q.equipmentId, q]));
-    const intCountMap = new Map<number, number>();
-    for (const item of intRows) {
-      intCountMap.set(item.equipmentId, (intCountMap.get(item.equipmentId) || 0) + 1);
-    }
+    const intCountMap = new Map(intCounts.map((c) => [c.equipmentId, Number(c.n)]));
 
-    return eqRows.map((eqItem) => ({
+    return eqRows.map(({ photoRef, ...eqItem }) => ({
       ...eqItem,
+      photoUrl: photoRef.startsWith('data:') ? equipmentPhotoPath(eqItem.id, photoRef.slice(5)) : photoRef,
       client: clientMap.get(eqItem.clientId) || null,
       maintenance: maintMap.get(eqItem.id) || null,
       qrCode: qrMap.get(eqItem.id) || null,
@@ -760,7 +775,8 @@ export async function updateEquipmentAndPlan(
           model: data.model.trim(),
           serialNumber: data.serialNumber.trim(),
           manufactureYear: data.manufactureYear || null,
-          photoUrl: sanitizeImageUrl(data.photoUrl),
+          // The browser sends back the photo link it received when the photo did not change
+          ...(isEquipmentPhotoLink(data.photoUrl) ? {} : { photoUrl: sanitizeImageUrl(data.photoUrl) }),
           currentHourMeter: Number(data.currentHourMeter) || 0,
           operationalStatus: data.operationalStatus || 'OPERATIVO',
           updatedAt: new Date(),
@@ -903,7 +919,8 @@ async function attachPhotosToInterventions<T extends { id: number }>(rows: T[]) 
     .select({
       id: fotosIntervencion.id,
       interventionId: fotosIntervencion.interventionId,
-      imageData: fotosIntervencion.imageData,
+      // Data URLs become cacheable links; any other stored URL is passed through
+      imageData: sql<string>`case when ${fotosIntervencion.imageData} like 'data:%' then '' else ${fotosIntervencion.imageData} end`,
       caption: fotosIntervencion.caption,
     })
     .from(fotosIntervencion)
@@ -913,7 +930,7 @@ async function attachPhotosToInterventions<T extends { id: number }>(rows: T[]) 
   const byInt = new Map<number, Array<{ id: number; imageData: string; caption: string }>>();
   for (const p of photoRows) {
     const arr = byInt.get(p.interventionId) || [];
-    arr.push({ id: p.id, imageData: p.imageData, caption: p.caption || '' });
+    arr.push({ id: p.id, imageData: p.imageData || interventionPhotoPath(p.id), caption: p.caption || '' });
     byInt.set(p.interventionId, arr);
   }
   return rows.map((r) => ({
@@ -1125,7 +1142,22 @@ export async function updateIntervention(
       if (!updated) return null;
 
       if (Array.isArray(data.photos)) {
-        const cleanPhotos = sanitizePhotosList(data.photos);
+        // Photos already saved come back as links: swap them for the stored image data
+        const linkedIds = data.photos
+          .map((p) => interventionPhotoIdFromLink(p?.imageData))
+          .filter((n): n is number => n !== null);
+        const stored = linkedIds.length
+          ? await tx
+              .select({ id: fotosIntervencion.id, imageData: fotosIntervencion.imageData })
+              .from(fotosIntervencion)
+              .where(and(eq(fotosIntervencion.interventionId, id), inArray(fotosIntervencion.id, linkedIds)))
+          : [];
+        const storedById = new Map(stored.map((p) => [p.id, p.imageData]));
+        const resolved = data.photos.map((p) => {
+          const linkId = interventionPhotoIdFromLink(p?.imageData);
+          return linkId !== null ? { ...p, imageData: storedById.get(linkId) || '' } : p;
+        });
+        const cleanPhotos = sanitizePhotosList(resolved);
         await tx.delete(fotosIntervencion).where(eq(fotosIntervencion.interventionId, id));
         if (cleanPhotos.length > 0) {
           await tx.insert(fotosIntervencion).values(
@@ -1153,7 +1185,7 @@ export async function updateIntervention(
         ...updated,
         photos: currentPhotos.map((p) => ({
           id: p.id,
-          imageData: p.imageData,
+          imageData: p.imageData.startsWith('data:') ? interventionPhotoPath(p.id) : p.imageData,
           caption: p.caption || '',
         })),
       };
@@ -1321,7 +1353,7 @@ export async function getPublicEquipmentByQrToken(qrToken: string) {
         model: eqRow.model,
         serialNumber: eqRow.serialNumber,
         manufactureYear: eqRow.manufactureYear,
-        photoUrl: eqRow.photoUrl,
+        photoUrl: publicEquipmentPhoto(eqRow.id, eqRow.photoUrl),
         currentHourMeter: eqRow.currentHourMeter,
         operationalStatus: eqRow.operationalStatus,
         clientName: clientRow?.name || 'Cliente asignado',
@@ -1359,4 +1391,20 @@ export async function getInterventionClientId(interventionId: number): Promise<n
     .where(eq(intervenciones.id, interventionId))
     .limit(1);
   return rows[0]?.clientId ?? null;
+}
+
+/** Raw stored photo of an equipment (data URL or URL), for the /api/photo route. */
+export async function getEquipmentPhotoData(id: number): Promise<string | null> {
+  const [row] = await db.select({ photoUrl: equipos.photoUrl }).from(equipos).where(eq(equipos.id, id)).limit(1);
+  return row?.photoUrl || null;
+}
+
+/** Raw stored image of an intervention photo, for the /api/photo route. */
+export async function getInterventionPhotoData(id: number): Promise<string | null> {
+  const [row] = await db
+    .select({ imageData: fotosIntervencion.imageData })
+    .from(fotosIntervencion)
+    .where(eq(fotosIntervencion.id, id))
+    .limit(1);
+  return row?.imageData || null;
 }

@@ -383,7 +383,7 @@ export function EquipmentFormModal({
                   </label>
                   <input
                     type="text"
-                    value={photoUrl.startsWith('data:') ? '' : photoUrl}
+                    value={photoUrl.startsWith('data:') || photoUrl.startsWith('/api/photo/') ? '' : photoUrl}
                     onChange={(e) => setPhotoUrl(e.target.value)}
                     placeholder="https://... o seleccione una imagen de flota"
                     className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-red-600"

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 
-function getSigningSecret(): string {
+export function getSigningSecret(): string {
   return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SECRET;
 }
 
