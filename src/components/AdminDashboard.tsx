@@ -1382,7 +1382,7 @@ export function AdminDashboard({
                             </td>
                             <td className="py-3 px-3">
                               <span
-                                className={`inline-block px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                                className={`inline-flex items-center justify-center text-center leading-tight w-[7.5rem] sm:w-36 min-h-[1.75rem] px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                               >
                                 {statusMeta.shortLabel}
                               </span>
@@ -2320,7 +2320,7 @@ export function AdminDashboard({
                                 </span>
                               </span>
                               <span
-                                className={`shrink-0 px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                                className={`shrink-0 inline-flex items-center justify-center text-center leading-tight w-[7.5rem] sm:w-36 min-h-[1.75rem] px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                               >
                                 {statusMeta.shortLabel}
                               </span>
