@@ -12,7 +12,7 @@ export function AppFooter({ tone = 'light', className = '' }: AppFooterProps) {
   return (
     <footer
       className={`text-center text-[11px] leading-relaxed ${color} ${className}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
     >
       <span className="whitespace-nowrap">© {year} SEIMCO</span>
       <span className="mx-1.5">·</span>

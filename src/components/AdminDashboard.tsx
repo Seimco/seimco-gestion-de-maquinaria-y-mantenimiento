@@ -2747,8 +2747,9 @@ export function AdminDashboard({
               </form>
             </section>
           )}
-          <AppFooter className="pt-6 pb-2" />
         </main>
+        {/* Pinned to the bottom of the screen when the page content is short */}
+        <AppFooter className="px-4 pt-4" />
       </div>
 
       {/* Own password change */}
