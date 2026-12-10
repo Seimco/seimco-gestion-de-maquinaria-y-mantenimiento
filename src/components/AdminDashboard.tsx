@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
   Camera,
   ClipboardList,
@@ -174,6 +175,7 @@ export function AdminDashboard({
     useState<InterventionRecord | null>(null);
   const [deletingIntervention, setDeletingIntervention] = useState(false);
   const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
+  const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: number; top: number; right: number; up: boolean } | null>(null);
   const actionMenuId = actionMenu?.id ?? null;
 
@@ -271,6 +273,40 @@ export function AdminDashboard({
       window.removeEventListener('touchend', onTouchEnd);
     };
   }, [refreshAll, refreshing]);
+
+  // Client detail view inside the Clients tab. Opening a client adds a browser
+  // history entry, so the phone's back gesture returns to the client list.
+  function openClient(id: number) {
+    setSelectedClientId(id);
+    window.history.pushState({ seimcoClient: id }, '');
+    window.scrollTo(0, 0);
+  }
+
+  function closeClient() {
+    if (window.history.state?.seimcoClient) {
+      window.history.back(); // popstate handler clears the selection
+    } else {
+      setSelectedClientId(null);
+    }
+  }
+
+  useEffect(() => {
+    const onPop = () => setSelectedClientId(null);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Leaving the Clients tab returns it to the list
+  useEffect(() => {
+    if (activeTab !== 'clients') setSelectedClientId(null);
+  }, [activeTab]);
+
+  // Selected client was deleted
+  useEffect(() => {
+    if (selectedClientId !== null && !clients.some((c) => c.id === selectedClientId)) {
+      setSelectedClientId(null);
+    }
+  }, [clients, selectedClientId]);
 
   // Close the row action menu when clicking anywhere else
   useEffect(() => {
@@ -596,7 +632,10 @@ export function AdminDashboard({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setSelectedClientId(null);
+                }}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-red-700 text-white'
@@ -668,6 +707,7 @@ export function AdminDashboard({
                     type="button"
                     onClick={() => {
                       setActiveTab(item.id);
+                      setSelectedClientId(null);
                       setMobileMenuOpen(false);
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
@@ -2060,7 +2100,129 @@ export function AdminDashboard({
           )}
 
           {/* TAB 4: CLIENTS */}
-          {activeTab === 'clients' && (
+          {activeTab === 'clients' && selectedClientId !== null && (() => {
+            const c = clients.find((x) => x.id === selectedClientId);
+            if (!c) return null;
+            const clientEquipment = sortedEquipment.filter((e) => e.clientId === c.id);
+            return (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={closeClient}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-50"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Volver a clientes
+                </button>
+
+                <section className="bg-white border border-zinc-200 rounded-xl p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-bold text-zinc-950">{c.name}</h2>
+                      {c.taxId && (
+                        <div className="text-xs font-mono text-zinc-500">RUT: {c.taxId}</div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditClientModal(c)}
+                        className="p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded"
+                        title="Editar cliente"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteClient(c)}
+                        className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded"
+                        title="Eliminar cliente"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-zinc-600">
+                    {c.contactName && <div>Contacto: {c.contactName}</div>}
+                    {c.contactEmail && <div>Correo: {c.contactEmail}</div>}
+                    {c.contactPhone && <div>Fono: {c.contactPhone}</div>}
+                    {c.address && <div>Dirección: {c.address}</div>}
+                  </div>
+                  {c.notes && <p className="mt-2 text-sm text-zinc-500">{c.notes}</p>}
+                </section>
+
+                <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-3 border-b border-zinc-200 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-zinc-950">Equipos del cliente</h3>
+                    <span className="font-mono text-xs font-semibold text-zinc-700 bg-zinc-100 px-2 py-1 rounded">
+                      {clientEquipment.length}{' '}
+                      {clientEquipment.length === 1 ? 'equipo' : 'equipos'}
+                    </span>
+                  </div>
+                  {clientEquipment.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-zinc-500">
+                      Este cliente todavía no tiene equipos registrados.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-zinc-200">
+                      {clientEquipment.map((item) => {
+                        const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
+                        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance);
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              onClick={() => setDrawerEquipmentId(item.id)}
+                              className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-zinc-50 transition-colors"
+                              title="Ver ficha e historial"
+                            >
+                              <span className="w-14 h-11 rounded border border-zinc-200 bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
+                                {item.photoUrl ? (
+                                  <img
+                                    src={item.photoUrl}
+                                    alt={item.name}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Truck className="w-4 h-4 text-zinc-400" />
+                                )}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-mono font-bold text-[11px] text-red-700">
+                                  {item.internalCode}
+                                </span>
+                                <span className="block font-semibold text-zinc-900 leading-snug">
+                                  {item.name}
+                                </span>
+                                <span className="block text-xs text-zinc-500">
+                                  {item.brand} {item.model} · {formatHourMeter(item.currentHourMeter)} h ·{' '}
+                                  <span className={health.textClass}>
+                                    {health.status === 'VENCIDO'
+                                      ? 'Mant. vencida'
+                                      : health.status === 'PROXIMO'
+                                        ? 'Mant. próxima'
+                                        : 'Mant. vigente'}
+                                  </span>
+                                </span>
+                              </span>
+                              <span
+                                className={`shrink-0 px-2 py-1 text-xs font-semibold border rounded ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                              >
+                                {statusMeta.shortLabel}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            );
+          })()}
+
+          {activeTab === 'clients' && selectedClientId === null && (
             <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {clients.map((c) => {
                 const countEq = equipment.filter((e) => e.clientId === c.id).length;
@@ -2069,15 +2231,9 @@ export function AdminDashboard({
                     key={c.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
-                      setClientFilter(c.id);
-                      setActiveTab('equipment');
-                    }}
+                    onClick={() => openClient(c.id)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        setClientFilter(c.id);
-                        setActiveTab('equipment');
-                      }
+                      if (e.key === 'Enter') openClient(c.id);
                     }}
                     title={`Ver equipos de ${c.name}`}
                     className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-red-300 hover:shadow-md transition-all"
