@@ -25,6 +25,7 @@ import {
   listInterventionsByEquipment,
   listRecentInterventions,
   listUsers,
+  uniqueUsernameFromEmail,
   updateAdminUser,
   updateClient,
   updateCompanySettings,
@@ -136,12 +137,14 @@ app.post('/api/auth/login', async (req, res) => {
   try {
     const { username, password } = req.body || {};
     if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
-      return res.status(400).json({ error: 'Ingrese usuario y contraseña.' });
+      return res.status(400).json({ error: 'Ingrese correo y contraseña.' });
     }
 
-    // Check env passcode override if configured
+    // Master account (code stored in the server): its e-mail, or legacy "admin"
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-    if (envPasscode && username.trim().toLowerCase() === 'admin') {
+    const masterEmail = (process.env.ADMIN_EMAIL || 'admin@seimco.local').trim().toLowerCase();
+    const loginId = username.trim().toLowerCase();
+    if (envPasscode && (loginId === 'admin' || loginId === masterEmail)) {
       const a = Buffer.from(password);
       const b = Buffer.from(envPasscode);
       if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
@@ -165,9 +168,8 @@ app.post('/api/auth/login', async (req, res) => {
       }
     }
 
-    const login = username.trim().toLowerCase();
-    const user =
-      (await getUserByUsername(login)) || (login.includes('@') ? await getUserByEmail(login) : null);
+    // Personal accounts sign in with their e-mail
+    const user = loginId.includes('@') ? await getUserByEmail(loginId) : null;
     if (!user || !user.passwordHash || !user.isActive || !STAFF_ROLES.includes(user.role)) {
       return res.status(401).json({ error: 'Credenciales inválidas.' });
     }
@@ -194,6 +196,8 @@ app.post('/api/auth/login', async (req, res) => {
         fullName: user.fullName,
         role: user.role,
         mustChangePassword: user.mustChangePassword,
+        title: user.title,
+        phone: user.phone,
       },
     });
   } catch (error: any) {
@@ -577,15 +581,18 @@ app.put('/api/admin/settings', requireAdminAuth, requireAdminRole, async (req, r
     if (typeof body.companyName !== 'string' || !body.companyName.trim()) {
       return res.status(400).json({ error: 'El nombre de la empresa es obligatorio.' });
     }
+    // Only the company identity is edited here; the technical contact data
+    // now lives in each user's profile, so keep the stored values.
+    const current = await getCompanySettings();
     const updated = await updateCompanySettings({
       companyName: body.companyName,
       legalName: body.legalName || body.companyName,
       businessLine: body.businessLine || '',
-      representativeName: body.representativeName || '',
-      representativeTitle: body.representativeTitle || '',
-      phone: body.phone || '',
-      email: body.email || '',
-      address: body.address || '',
+      representativeName: current?.representativeName || '',
+      representativeTitle: current?.representativeTitle || '',
+      phone: current?.phone || '',
+      email: current?.email || '',
+      address: current?.address || '',
     });
     return res.json(updated);
   } catch (error: any) {
@@ -603,32 +610,37 @@ app.get('/api/admin/users', requireAdminAuth, requireAdminRole, async (_req, res
   }
 });
 
-app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req, res) => {
+const ROLES = ['admin', 'manager', 'team'] as const;
+type Role = (typeof ROLES)[number];
+const isRole = (r: unknown): r is Role => typeof r === 'string' && (ROLES as readonly string[]).includes(r);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+app.post('/api/admin/users', requireAdminAuth, requireAdminRole, async (req: AuthRequest, res) => {
   try {
-    const { username, email, fullName, password, role } = req.body || {};
-    if (
-      typeof username !== 'string' ||
-      typeof email !== 'string' ||
-      typeof fullName !== 'string' ||
-      username.trim().length < 3 ||
-      !email.includes('@')
-    ) {
-      return res.status(400).json({ error: 'Ingrese usuario válido, correo y nombre completo.' });
+    const { email, fullName, password, role } = req.body || {};
+    if (typeof fullName !== 'string' || !fullName.trim() || typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+      return res.status(400).json({ error: 'Ingrese nombre completo y un correo válido.' });
     }
     if (typeof password !== 'string' || password.length < 4) {
       return res.status(400).json({ error: 'La clave temporal debe tener al menos 4 caracteres.' });
     }
-    const passwordHash = hashPassword(password);
+    const newRole: Role = isRole(role) ? role : 'team';
+    if (newRole === 'admin' && req.adminUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'Solo un Admin puede crear otro Admin.' });
+    }
+    if (await getUserByEmail(email)) {
+      return res.status(400).json({ error: 'Ya existe un usuario con ese correo.' });
+    }
     const created = await createAdminUser({
-      username,
+      username: await uniqueUsernameFromEmail(email),
       email,
       fullName,
-      passwordHash,
-      role: role === 'manager' ? 'manager' : 'admin',
+      passwordHash: hashPassword(password),
+      role: newRole,
     });
     return res.status(201).json(created);
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || 'Error al crear administrador.' });
+    return res.status(500).json({ error: error.message || 'Error al crear usuario.' });
   }
 });
 
@@ -640,8 +652,13 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
       return res.status(400).json({ error: 'Administrador inválido.' });
     }
     const { isActive, password, role } = req.body || {};
-    if (role !== undefined && role !== 'admin' && role !== 'manager') {
-      return res.status(400).json({ error: 'Rol inválido.' });
+    if (role !== undefined && !isRole(role)) {
+      return res.status(400).json({ error: 'Perfil inválido.' });
+    }
+    const target = await getUserById(id);
+    if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    if (req.adminUser?.role !== 'admin' && (target.role === 'admin' || role === 'admin')) {
+      return res.status(403).json({ error: 'Solo un Admin puede modificar perfiles Admin.' });
     }
     if (role !== undefined && req.adminUser?.id === id) {
       return res.status(400).json({ error: 'No puede cambiar su propio rol.' });
@@ -657,7 +674,7 @@ app.patch('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (req
       passwordHash: typeof password === 'string' ? hashPassword(password) : undefined,
       // A password set by an administrator is temporary: ask for a new one at next login
       mustChangePassword: typeof password === 'string' ? true : undefined,
-      role: role === 'admin' || role === 'manager' ? role : undefined,
+      role: isRole(role) ? role : undefined,
     });
     if (!updated) return res.status(404).json({ error: 'Administrador no encontrado.' });
     return res.json({ ok: true });
@@ -675,11 +692,56 @@ app.delete('/api/admin/users/:id', requireAdminAuth, requireAdminRole, async (re
     if (req.adminUser?.id === id) {
       return res.status(400).json({ error: 'No puede eliminar su propia cuenta.' });
     }
+    const target = await getUserById(id);
+    if (target && target.role === 'admin' && req.adminUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'Solo un Admin puede eliminar a otro Admin.' });
+    }
     const ok = await deleteAdminUser(id);
     if (!ok) return res.status(404).json({ error: 'Administrador no encontrado.' });
     return res.json({ ok: true });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al eliminar administrador.' });
+  }
+});
+
+// Edit own profile (technical-responsible data shown in reports)
+app.put('/api/auth/profile', requireAdminAuth, async (req: AuthRequest, res) => {
+  try {
+    const me = req.adminUser;
+    if (!me || me.id === 0) {
+      return res.status(400).json({ error: 'La cuenta maestra no tiene perfil editable.' });
+    }
+    const { fullName, email, title, phone } = req.body || {};
+    if (typeof fullName !== 'string' || !fullName.trim()) {
+      return res.status(400).json({ error: 'El nombre completo es obligatorio.' });
+    }
+    if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+      return res.status(400).json({ error: 'Ingrese un correo válido.' });
+    }
+    const other = await getUserByEmail(email);
+    if (other && other.id !== me.id) {
+      return res.status(400).json({ error: 'Ese correo ya está en uso por otro usuario.' });
+    }
+    const updated = await updateAdminUser(me.id, {
+      fullName,
+      email,
+      title: typeof title === 'string' ? title : '',
+      phone: typeof phone === 'string' ? phone : '',
+    });
+    if (!updated) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    return res.json({
+      user: {
+        id: updated.id,
+        username: updated.username,
+        email: updated.email,
+        fullName: updated.fullName,
+        role: updated.role,
+        title: updated.title,
+        phone: updated.phone,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al guardar el perfil.' });
   }
 });
 

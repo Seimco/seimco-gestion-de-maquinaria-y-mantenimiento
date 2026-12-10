@@ -10,9 +10,13 @@ export interface AuthUser {
   fullName: string;
   role: string;
   mustChangePassword?: boolean;
+  title?: string;
+  phone?: string;
 }
 
-export const STAFF_ROLES = ['admin', 'manager'];
+export const STAFF_ROLES = ['admin', 'manager', 'team'];
+/** Roles that can manage users and the company identity data */
+export const USER_MANAGER_ROLES = ['admin', 'manager'];
 
 // Routes a user who must change the temporary password can still call
 const MUST_CHANGE_ALLOWED = new Set(['/api/auth/me', '/api/auth/change-password']);
@@ -67,6 +71,8 @@ export const requireAdminAuth = async (
         fullName: dbUser.fullName,
         role: dbUser.role,
         mustChangePassword: dbUser.mustChangePassword,
+        title: dbUser.title,
+        phone: dbUser.phone,
       };
       if (dbUser.mustChangePassword && !MUST_CHANGE_ALLOWED.has(req.path)) {
         return res.status(403).json({
@@ -82,10 +88,10 @@ export const requireAdminAuth = async (
   }
 };
 
-/** Use after requireAdminAuth: only administrators (not managers). */
+/** Use after requireAdminAuth: only Admin and Manager profiles (not Team). */
 export const requireAdminRole = (req: AuthRequest, res: Response, next: NextFunction) => {
-  if (req.adminUser?.role !== 'admin') {
-    return res.status(403).json({ error: 'Solo un administrador puede realizar esta acción.' });
+  if (!USER_MANAGER_ROLES.includes(req.adminUser?.role || '')) {
+    return res.status(403).json({ error: 'Solo un Admin o Manager puede realizar esta acción.' });
   }
   return next();
 };

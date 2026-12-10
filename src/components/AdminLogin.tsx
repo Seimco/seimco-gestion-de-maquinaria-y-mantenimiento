@@ -77,7 +77,7 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
             <div>
               <h1 className="text-lg font-bold text-zinc-900 flex items-center gap-2">
                 <Lock className="w-4 h-4 text-red-700" />
-                Acceso Exclusivo Administrador
+                Acceso al Panel
               </h1>
               <p className="text-xs text-zinc-600 mt-1">
                 Las fichas técnicas públicas son accesibles directamente mediante el código QR de cada máquina.
@@ -94,15 +94,15 @@ export function AdminLogin({ needsFirstRunSetup, onAuthenticated }: AdminLoginPr
           <form onSubmit={handleCredentialSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-medium text-zinc-700 mb-1">
-                Usuario o correo
+                Correo
               </label>
               <input
-                type="text"
+                type={setupMode ? 'text' : 'email'}
                 required
-                autoComplete="username"
+                autoComplete={setupMode ? 'username' : 'email'}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Ej. admin o nombre@empresa.cl"
+                placeholder="nombre@empresa.cl"
                 className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
               />
             </div>

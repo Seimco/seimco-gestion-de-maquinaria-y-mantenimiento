@@ -59,6 +59,7 @@ import { InterventionModal } from './InterventionModal.tsx';
 import { MaintenancePlanModal } from './MaintenancePlanModal.tsx';
 import { QrLabelModal } from './QrLabelModal.tsx';
 
+type UserRole = 'admin' | 'manager' | 'team';
 type AdminTab = 'equipment' | 'interventions' | 'maintenance' | 'clients' | 'settings' | 'profile';
 type EquipmentViewMode = 'list' | 'icons' | 'gallery';
 type InterventionViewMode = 'list' | 'icons' | 'columns';
@@ -89,12 +90,14 @@ function writeViewPref(key: string, val: string): void {
 
 interface AdminDashboardProps {
   currentUser: AdminUser;
+  onUserUpdated: (user: AdminUser) => void;
   onLogout: () => void;
   onPreviewPublicSheet: (qrToken: string) => void;
 }
 
 export function AdminDashboard({
   currentUser,
+  onUserUpdated,
   onLogout,
   onPreviewPublicSheet,
 }: AdminDashboardProps) {
@@ -174,11 +177,33 @@ export function AdminDashboard({
     fullName: '',
     email: '',
     password: '',
-    role: 'manager' as 'admin' | 'manager',
+    role: 'team' as UserRole,
   });
   const [savingUser, setSavingUser] = useState(false);
   const isAdmin = currentUser.role === 'admin';
-  const roleLabel = (role: string) => (role === 'manager' ? 'Manager' : 'Administrador');
+  // Admin and Manager manage users and the company identity data; Team does not
+  const canManage = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const roleLabel = (role: string) =>
+    role === 'manager' ? 'Manager' : role === 'team' ? 'Team' : 'Admin';
+
+  // Own profile (technical responsible shown in reports)
+  const [profileForm, setProfileForm] = useState({
+    fullName: currentUser.fullName,
+    title: currentUser.title || '',
+    phone: currentUser.phone || '',
+    email: currentUser.email,
+  });
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  useEffect(() => {
+    setProfileForm({
+      fullName: currentUser.fullName,
+      title: currentUser.title || '',
+      phone: currentUser.phone || '',
+      email: currentUser.email,
+    });
+  }, [currentUser]);
   const [userAction, setUserAction] = useState<{ type: 'password' | 'delete'; user: AdminUser } | null>(null);
   const [userActionPassword, setUserActionPassword] = useState('');
   const [userActionBusy, setUserActionBusy] = useState(false);
@@ -607,12 +632,42 @@ export function AdminDashboard({
         method: 'POST',
         body: newAdminForm,
       });
-      setNewAdminForm({ username: '', fullName: '', email: '', password: '', role: 'manager' });
+      setNewAdminForm({ username: '', fullName: '', email: '', password: '', role: 'team' });
       await loadAdminUsers();
     } catch (err: any) {
       setBannerError(err.message || 'Error al agregar administrador.');
     } finally {
       setSavingUser(false);
+    }
+  }
+
+  // Reports and labels show the signed-in user as technical responsible
+  const reportCompany = useMemo<CompanySettings | null>(() => {
+    if (!company || currentUser.id === 0) return company;
+    return {
+      ...company,
+      representativeName: currentUser.fullName,
+      representativeTitle: currentUser.title || '',
+      phone: currentUser.phone || company.phone,
+      email: currentUser.email,
+    };
+  }, [company, currentUser]);
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setProfileSaving(true);
+    setProfileMsg(null);
+    try {
+      const res = await apiRequest<{ user: AdminUser }>('/api/auth/profile', {
+        method: 'PUT',
+        body: profileForm,
+      });
+      onUserUpdated({ ...currentUser, ...res.user });
+      setProfileMsg({ ok: true, text: 'Datos guardados.' });
+    } catch (err: any) {
+      setProfileMsg({ ok: false, text: err.message || 'No se pudieron guardar los datos.' });
+    } finally {
+      setProfileSaving(false);
     }
   }
 
@@ -629,7 +684,7 @@ export function AdminDashboard({
     }
   }
 
-  async function handleChangeUserRole(u: AdminUser, role: 'admin' | 'manager') {
+  async function handleChangeUserRole(u: AdminUser, role: UserRole) {
     setBannerError('');
     try {
       await apiRequest(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { role } });
@@ -678,6 +733,7 @@ export function AdminDashboard({
       });
       setPwForm({ current: '', next: '', confirm: '' });
       setPwMsg({ ok: true, text: 'Contraseña actualizada.' });
+      setTimeout(() => setPwModalOpen(false), 900);
     } catch (err: any) {
       setPwMsg({ ok: false, text: err.message || 'No se pudo cambiar la contraseña.' });
     } finally {
@@ -708,7 +764,7 @@ export function AdminDashboard({
         model: eq.model,
         serialNumber: eq.serialNumber,
       },
-      company,
+      company: reportCompany,
     });
   }
 
@@ -783,7 +839,7 @@ export function AdminDashboard({
     { id: 'maintenance', label: 'Mantenciones', icon: Wrench },
     { id: 'clients', label: 'Clientes', icon: Building2 },
     { id: 'settings', label: 'Usuarios', icon: Settings },
-  ].filter((n) => isAdmin || n.id !== 'settings') as { id: AdminTab; label: string; icon: typeof Truck }[];
+  ].filter((n) => canManage || n.id !== 'settings') as { id: AdminTab; label: string; icon: typeof Truck }[];
 
   const tabTitles: Record<AdminTab, string> = {
     equipment: 'Base de Datos General de Equipos',
@@ -2348,232 +2404,178 @@ export function AdminDashboard({
 
           {/* TAB 5: COMPANY SETTINGS & ADMIN USERS */}
           {activeTab === 'profile' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <section className="lg:col-span-4 bg-white border border-zinc-200 rounded-xl p-6 space-y-5 self-start">
-                <div className="flex items-center gap-4">
+            <section className="max-w-4xl bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200">
+                <div className="flex items-center gap-4 min-w-0">
                   <span className="w-14 h-14 rounded-full bg-red-700 text-white flex items-center justify-center shrink-0">
                     <UserRound className="w-7 h-7" />
                   </span>
                   <div className="min-w-0">
                     <h2 className="text-base font-bold text-zinc-950 truncate">{currentUser.fullName}</h2>
-                    <div className="text-xs text-zinc-500">
-                      {currentUser.id === 0 ? 'Administrador (cuenta maestra)' : roleLabel(currentUser.role)}
+                    <div className="text-xs text-zinc-500 truncate">
+                      {currentUser.id === 0 ? 'Admin (cuenta maestra)' : roleLabel(currentUser.role)} · {currentUser.email}
                     </div>
                   </div>
                 </div>
-                <dl className="text-sm divide-y divide-zinc-100 border-t border-zinc-100">
-                  <div className="py-2.5 flex justify-between gap-3">
-                    <dt className="text-zinc-500">Usuario</dt>
-                    <dd className="font-mono text-zinc-900 truncate">@{currentUser.username}</dd>
-                  </div>
-                  <div className="py-2.5 flex justify-between gap-3">
-                    <dt className="text-zinc-500">Correo</dt>
-                    <dd className="text-zinc-900 truncate">{currentUser.email}</dd>
-                  </div>
-                  <div className="py-2.5 flex justify-between gap-3">
-                    <dt className="text-zinc-500">Empresa</dt>
-                    <dd className="text-zinc-900 truncate">{company?.companyName || '—'}</dd>
-                  </div>
-                </dl>
-                <div className="pt-4 border-t border-zinc-100 space-y-3">
-                  <h3 className="text-sm font-bold text-zinc-950">Cambiar contraseña</h3>
-                  {currentUser.id === 0 ? (
-                    <p className="text-xs text-zinc-600 leading-relaxed">
-                      Está usando la <strong>cuenta maestra</strong>, cuyo código está guardado en el servidor y no se
-                      cambia desde aquí. Para tener una contraseña propia, cree su cuenta personal en{' '}
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('settings')}
-                        className="font-semibold text-red-700 underline"
-                      >
-                        Usuarios
-                      </button>{' '}
-                      y entre con ella.
-                    </p>
-                  ) : (
-                    <form onSubmit={handleChangeOwnPassword} className="space-y-2.5">
-                      <input
-                        type="password"
-                        required
-                        autoComplete="current-password"
-                        placeholder="Contraseña actual"
-                        value={pwForm.current}
-                        onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                      <input
-                        type="password"
-                        required
-                        minLength={6}
-                        autoComplete="new-password"
-                        placeholder="Nueva contraseña (mín. 6)"
-                        value={pwForm.next}
-                        onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                      <input
-                        type="password"
-                        required
-                        minLength={6}
-                        autoComplete="new-password"
-                        placeholder="Repetir nueva contraseña"
-                        value={pwForm.confirm}
-                        onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                      {pwMsg && (
-                        <div className={`text-xs ${pwMsg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
-                          {pwMsg.text}
-                        </div>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={pwSaving}
-                        className="w-full py-2 text-sm font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
-                      >
-                        {pwSaving ? 'Guardando...' : 'Cambiar contraseña'}
-                      </button>
-                    </form>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium border border-zinc-300 text-zinc-700 rounded-lg hover:bg-zinc-50"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Cerrar sesión
-                </button>
-              </section>
+                {currentUser.id !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPwForm({ current: '', next: '', confirm: '' });
+                      setPwMsg(null);
+                      setPwModalOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50 shrink-0"
+                  >
+                    Cambiar contraseña
+                  </button>
+                )}
+              </div>
 
-              <section className="lg:col-span-8 bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+              {/* Company identity: Admin & Manager edit, Team reads */}
+              <form onSubmit={handleSaveCompanySettings} className="p-6 space-y-4 border-b border-zinc-200">
                 <div>
-                  <h2 className="text-base font-bold text-zinc-950">
-                    Empresa Administradora (Etiquetas QR y Reportes)
-                  </h2>
+                  <h3 className="text-sm font-bold text-zinc-950">Empresa Administradora (Etiquetas QR y Reportes)</h3>
                   <p className="text-xs text-zinc-600 mt-0.5">
-                    Estos datos aparecen en las etiquetas imprimibles de códigos QR y en el pie de las fichas digitales.
+                    Aparecen en las etiquetas QR, las fichas digitales y los informes PDF.
+                    {!canManage && ' Solo un Admin o Manager puede modificarlos.'}
                   </p>
                 </div>
-
                 {settingsSavedMsg && (
                   <div className="p-3 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg">
                     {settingsSavedMsg}
                   </div>
                 )}
-
-                <form onSubmit={handleSaveCompanySettings} className="space-y-4">
-                  {!isAdmin && (
-                    <div className="p-3 text-xs bg-zinc-50 border border-zinc-200 text-zinc-600 rounded-lg">
-                      Solo un administrador puede modificar estos datos.
-                    </div>
-                  )}
-                  <fieldset disabled={!isAdmin} className="grid grid-cols-1 sm:grid-cols-2 gap-4 disabled:opacity-80">
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Marca Comercial *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={companyForm.companyName}
-                        onChange={(e) =>
-                          setCompanyForm({ ...companyForm, companyName: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Razón Social *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={companyForm.legalName}
-                        onChange={(e) =>
-                          setCompanyForm({ ...companyForm, legalName: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Giro / Descripción de Servicio
-                      </label>
-                      <input
-                        type="text"
-                        value={companyForm.businessLine}
-                        onChange={(e) =>
-                          setCompanyForm({ ...companyForm, businessLine: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Responsable Técnico
-                      </label>
-                      <input
-                        type="text"
-                        value={companyForm.representativeName}
-                        onChange={(e) =>
-                          setCompanyForm({ ...companyForm, representativeName: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Cargo / Especialidad
-                      </label>
-                      <input
-                        type="text"
-                        value={companyForm.representativeTitle}
-                        onChange={(e) =>
-                          setCompanyForm({ ...companyForm, representativeTitle: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Teléfono
-                      </label>
-                      <input
-                        type="text"
-                        value={companyForm.phone}
-                        onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Correo de Contacto
-                      </label>
-                      <input
-                        type="email"
-                        value={companyForm.email}
-                        onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
-                        className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                      />
-                    </div>
-                  </fieldset>
-
-                  {isAdmin && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Marca Comercial *</label>
+                    <input
+                      type="text"
+                      required
+                      readOnly={!canManage}
+                      value={companyForm.companyName}
+                      onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
+                      className={canManage ? 'w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg' : 'w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-zinc-50 text-zinc-600'}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Razón Social *</label>
+                    <input
+                      type="text"
+                      required
+                      readOnly={!canManage}
+                      value={companyForm.legalName}
+                      onChange={(e) => setCompanyForm({ ...companyForm, legalName: e.target.value })}
+                      className={canManage ? 'w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg' : 'w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-zinc-50 text-zinc-600'}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Giro / Descripción de Servicio</label>
+                    <input
+                      type="text"
+                      readOnly={!canManage}
+                      value={companyForm.businessLine}
+                      onChange={(e) => setCompanyForm({ ...companyForm, businessLine: e.target.value })}
+                      className={canManage ? 'w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg' : 'w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-zinc-50 text-zinc-600'}
+                    />
+                  </div>
+                </div>
+                {canManage && (
                   <div className="flex justify-end">
                     <button
                       type="submit"
                       disabled={savingSettings}
                       className="px-5 py-2 text-sm font-medium bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
                     >
-                      {savingSettings ? 'Guardando...' : 'Guardar datos corporativos'}
+                      {savingSettings ? 'Guardando...' : 'Guardar empresa'}
                     </button>
                   </div>
-                  )}
-                </form>
-              </section>
-            </div>
+                )}
+              </form>
+
+              {/* Technical responsible = signed-in user */}
+              <div className="p-6 space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950">Responsable Técnico</h3>
+                  <p className="text-xs text-zinc-600 mt-0.5">
+                    Tus datos. Aparecen como responsable en los informes PDF y etiquetas que generes.
+                  </p>
+                </div>
+                {currentUser.id === 0 ? (
+                  <p className="text-sm text-zinc-600">
+                    La cuenta maestra no tiene datos personales. Crea tu usuario en{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('settings')}
+                      className="font-semibold text-red-700 underline"
+                    >
+                      Usuarios
+                    </button>{' '}
+                    e ingresa con tu correo.
+                  </p>
+                ) : (
+                  <form onSubmit={handleSaveProfile} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">Nombre completo *</label>
+                        <input
+                          type="text"
+                          required
+                          value={profileForm.fullName}
+                          onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">Cargo / Especialidad</label>
+                        <input
+                          type="text"
+                          value={profileForm.title}
+                          onChange={(e) => setProfileForm({ ...profileForm, title: e.target.value })}
+                          placeholder="Ej. Ingeniero Mecánico"
+                          className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">Teléfono</label>
+                        <input
+                          type="tel"
+                          value={profileForm.phone}
+                          onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                          placeholder="+56 9 ..."
+                          className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">Correo *</label>
+                        <input
+                          type="email"
+                          required
+                          value={profileForm.email}
+                          onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                        />
+                        <p className="text-[11px] text-zinc-500 mt-1">Es también tu correo para ingresar.</p>
+                      </div>
+                    </div>
+                    {profileMsg && (
+                      <div className={`text-xs ${profileMsg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {profileMsg.text}
+                      </div>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={profileSaving}
+                        className="px-5 py-2 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
+                      >
+                        {profileSaving ? 'Guardando...' : 'Guardar mis datos'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </section>
           )}
 
           {activeTab === 'settings' && (
@@ -2584,9 +2586,9 @@ export function AdminDashboard({
                   Usuarios Autorizados
                 </h2>
                 <p className="text-xs text-zinc-600 mt-0.5">
-                  Cada persona entra con su correo (o usuario) y su propia contraseña. Usted le entrega una clave temporal y,
-                  en su primer ingreso, el sistema le pide crear su contraseña personal. El <strong>Manager</strong> opera
-                  equipos, clientes e intervenciones, pero no gestiona usuarios ni los datos de la empresa.
+                  Cada persona ingresa con su correo y su propia contraseña. Entrégale una clave temporal: en su primer
+                  ingreso el sistema le pedirá crear su contraseña. <strong>Admin</strong> y <strong>Manager</strong>{' '}
+                  gestionan usuarios y datos de la empresa; <strong>Team</strong> opera equipos, clientes e intervenciones.
                 </p>
               </div>
 
@@ -2599,6 +2601,8 @@ export function AdminDashboard({
                 {adminUsers.map((u) => {
                   const active = u.isActive ?? true;
                   const isMe = u.id === currentUser.id;
+                  // A Manager cannot modify Admin profiles
+                  const locked = isMe || (!isAdmin && u.role === 'admin');
                   return (
                     <div
                       key={u.id}
@@ -2617,25 +2621,24 @@ export function AdminDashboard({
                             {u.fullName}
                             {isMe && <span className="ml-1.5 text-xs font-medium text-zinc-500">(tú)</span>}
                           </div>
-                          <div className="text-xs text-zinc-500 truncate">
-                            @{u.username} · {u.email}
-                          </div>
+                          <div className="text-xs text-zinc-500 truncate">{u.email}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
-                        {isMe ? (
+                        {locked ? (
                           <span className="px-2 py-0.5 text-[11px] font-semibold rounded border bg-zinc-50 text-zinc-700 border-zinc-200">
                             {roleLabel(u.role)}
                           </span>
                         ) : (
                           <select
-                            value={u.role === 'manager' ? 'manager' : 'admin'}
-                            onChange={(e) => handleChangeUserRole(u, e.target.value as 'admin' | 'manager')}
+                            value={u.role}
+                            onChange={(e) => handleChangeUserRole(u, e.target.value as UserRole)}
                             className="px-2 py-1 text-xs border border-zinc-300 rounded-lg bg-white"
-                            aria-label="Rol"
+                            aria-label="Perfil"
                           >
+                            {isAdmin && <option value="admin">Admin</option>}
                             <option value="manager">Manager</option>
-                            <option value="admin">Administrador</option>
+                            <option value="team">Team</option>
                           </select>
                         )}
                         {u.mustChangePassword && (
@@ -2652,7 +2655,7 @@ export function AdminDashboard({
                         >
                           {active ? 'Activo' : 'Inactivo'}
                         </span>
-                        {!isMe && (
+                        {!locked && (
                           <>
                             <button
                               type="button"
@@ -2694,15 +2697,7 @@ export function AdminDashboard({
 
               <form onSubmit={handleCreateAdminUser} className="space-y-3 pt-4 border-t border-zinc-200">
                 <div className="text-sm font-semibold text-zinc-900">Agregar nuevo usuario</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Usuario"
-                    value={newAdminForm.username}
-                    onChange={(e) => setNewAdminForm({ ...newAdminForm, username: e.target.value })}
-                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <input
                     type="text"
                     required
@@ -2731,14 +2726,13 @@ export function AdminDashboard({
                   />
                   <select
                     value={newAdminForm.role}
-                    onChange={(e) =>
-                      setNewAdminForm({ ...newAdminForm, role: e.target.value as 'admin' | 'manager' })
-                    }
+                    onChange={(e) => setNewAdminForm({ ...newAdminForm, role: e.target.value as UserRole })}
                     className="px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
-                    aria-label="Rol"
+                    aria-label="Perfil"
                   >
-                    <option value="manager">Manager</option>
-                    <option value="admin">Administrador</option>
+                    <option value="team">Perfil: Team</option>
+                    <option value="manager">Perfil: Manager</option>
+                    {isAdmin && <option value="admin">Perfil: Admin</option>}
                   </select>
                 </div>
                 <div className="flex justify-end">
@@ -2757,6 +2751,66 @@ export function AdminDashboard({
         </main>
       </div>
 
+      {/* Own password change */}
+      {pwModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleChangeOwnPassword}
+            className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl shadow-2xl p-5 space-y-3"
+          >
+            <h3 className="text-base font-bold text-zinc-950">Cambiar contraseña</h3>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              placeholder="Contraseña actual"
+              value={pwForm.current}
+              onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              autoComplete="new-password"
+              placeholder="Nueva contraseña (mín. 6)"
+              value={pwForm.next}
+              onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              autoComplete="new-password"
+              placeholder="Repetir nueva contraseña"
+              value={pwForm.confirm}
+              onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+            />
+            {pwMsg && (
+              <div className={`text-xs ${pwMsg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{pwMsg.text}</div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPwModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium border border-zinc-300 rounded-lg hover:bg-zinc-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={pwSaving}
+                className="px-4 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
+              >
+                {pwSaving ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Admin user: reset password / delete */}
       {userAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -2770,8 +2824,8 @@ export function AdminDashboard({
               </h3>
               <p className="text-sm text-zinc-600 mt-1">
                 {userAction.type === 'delete'
-                  ? `${userAction.user.fullName} (@${userAction.user.username}) perderá el acceso de forma permanente.`
-                  : `Clave temporal para ${userAction.user.fullName} (@${userAction.user.username}). Al entrar se le pedirá crear una nueva.`}
+                  ? `${userAction.user.fullName} (${userAction.user.email}) perderá el acceso de forma permanente.`
+                  : `Clave temporal para ${userAction.user.fullName} (${userAction.user.email}). Al entrar se le pedirá crear una nueva.`}
               </p>
             </div>
             {userAction.type === 'password' && (
@@ -2825,7 +2879,7 @@ export function AdminDashboard({
       {interventionModalOpen && (
         <InterventionModal
           equipmentList={sortedEquipment}
-          company={company}
+          company={reportCompany}
           defaultEquipmentId={interventionDefaultEquipId}
           editingIntervention={editingIntervention}
           onClose={() => {
@@ -2849,7 +2903,7 @@ export function AdminDashboard({
       {qrModalEquipment && (
         <QrLabelModal
           equipment={qrModalEquipment}
-          company={company}
+          company={reportCompany}
           onClose={() => setQrModalEquipment(null)}
           onPreviewPublicSheet={(token) => {
             setQrModalEquipment(null);
@@ -2862,7 +2916,7 @@ export function AdminDashboard({
       {drawerEquipment && (
         <EquipmentDetailDrawer
           equipment={drawerEquipment}
-          company={company}
+          company={reportCompany}
           refreshTrigger={drawerRefreshKey}
           onClose={() => setDrawerEquipmentId(null)}
           onAddIntervention={(eqId) => {

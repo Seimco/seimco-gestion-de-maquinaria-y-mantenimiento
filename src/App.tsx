@@ -132,6 +132,7 @@ export default function App() {
   return (
     <AdminDashboard
       currentUser={adminUser}
+      onUserUpdated={setAdminUser}
       onLogout={handleLogout}
       onPreviewPublicSheet={(token) => setPreviewQrToken(token)}
     />

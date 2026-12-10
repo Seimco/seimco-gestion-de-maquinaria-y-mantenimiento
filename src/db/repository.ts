@@ -311,6 +311,18 @@ export async function getUserByUsername(username: string) {
   }
 }
 
+export type UserRole = 'admin' | 'manager' | 'team';
+
+/** Login usernames are derived from the e-mail; make one that is not taken. */
+export async function uniqueUsernameFromEmail(email: string) {
+  const base =
+    email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 24) || 'usuario';
+  const rows = await db.select({ username: usuarios.username }).from(usuarios);
+  const taken = new Set(rows.map((r) => r.username));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}${i}`)) return `${base}${i}`;
+}
+
 export async function getUserByEmail(email: string) {
   try {
     const rows = await db
@@ -389,6 +401,8 @@ export async function listUsers() {
       role: u.role,
       isActive: u.isActive,
       mustChangePassword: u.mustChangePassword,
+      title: u.title,
+      phone: u.phone,
       hasPassword: Boolean(u.passwordHash),
       createdAt: u.createdAt,
     }));
@@ -403,7 +417,7 @@ export async function createAdminUser(params: {
   email: string;
   fullName: string;
   passwordHash?: string | null;
-  role?: 'admin' | 'manager';
+  role?: UserRole;
 }) {
   try {
     const normalizedUsername = params.username.trim().toLowerCase();
@@ -445,7 +459,11 @@ export async function updateAdminUser(
     isActive?: boolean;
     passwordHash?: string;
     mustChangePassword?: boolean;
-    role?: 'admin' | 'manager';
+    role?: UserRole;
+    fullName?: string;
+    email?: string;
+    title?: string;
+    phone?: string;
   }
 ) {
   try {
@@ -454,6 +472,10 @@ export async function updateAdminUser(
     if (patch.passwordHash) values.passwordHash = patch.passwordHash;
     if (typeof patch.mustChangePassword === 'boolean') values.mustChangePassword = patch.mustChangePassword;
     if (patch.role) values.role = patch.role;
+    if (typeof patch.fullName === 'string') values.fullName = patch.fullName.trim();
+    if (typeof patch.email === 'string') values.email = patch.email.trim().toLowerCase();
+    if (typeof patch.title === 'string') values.title = patch.title.trim();
+    if (typeof patch.phone === 'string') values.phone = patch.phone.trim();
     if (Object.keys(values).length === 0) return null;
     const [updated] = await db.update(usuarios).set(values).where(eq(usuarios.id, id)).returning();
     return updated || null;

@@ -43,6 +43,8 @@ if (rows.length) {
 await client.query(
   'alter table public.usuarios add column if not exists must_change_password boolean not null default false',
 );
+await client.query("alter table public.usuarios add column if not exists title text not null default ''");
+await client.query("alter table public.usuarios add column if not exists phone text not null default ''");
 
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',
