@@ -59,6 +59,8 @@ fs.writeFileSync(
           continue: true,
         },
         { handle: 'filesystem' },
+        // A build file that no longer exists is a 404, never the app's HTML page
+        { src: '^/assets/(.*)$', status: 404 },
         { src: '/(.*)', dest: '/index.html' },
       ],
     },

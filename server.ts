@@ -945,7 +945,7 @@ async function startServer() {
     // Hashed build files never change: cache them for a year. index.html stays fresh.
     app.use(
       '/assets',
-      express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '365d' })
+      express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false })
     );
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
