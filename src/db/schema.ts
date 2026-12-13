@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import {
+  index,
   boolean,
   doublePrecision,
   integer,
@@ -59,7 +60,7 @@ export const equipos = pgTable('equipos', {
   operationalStatus: text('operational_status').notNull().default('OPERATIVO'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (t) => [index('equipos_client_id_idx').on(t.clientId)]);
 
 // 4. MANTENCIONES: planificación y control de próximos mantenimientos
 export const mantenciones = pgTable('mantenciones', {
@@ -99,7 +100,7 @@ export const intervenciones = pgTable('intervenciones', {
   authorizedBy: text('authorized_by').default(''),
   createdBy: text('created_by').default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (t) => [index('intervenciones_equipment_id_idx').on(t.equipmentId)]);
 
 // 5b. FOTOS_INTERVENCION: registro fotográfico permanente vinculado al equipo y la intervención
 export const fotosIntervencion = pgTable('fotos_intervencion', {
@@ -113,7 +114,10 @@ export const fotosIntervencion = pgTable('fotos_intervencion', {
   imageData: text('image_data').notNull(),
   caption: text('caption').default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (t) => [
+  index('fotos_intervencion_intervention_id_idx').on(t.interventionId),
+  index('fotos_intervencion_equipment_id_idx').on(t.equipmentId),
+]);
 
 // 6. CODIGOS_QR: identificador permanente y enlace individual de cada equipo
 export const codigosQr = pgTable('codigos_qr', {

@@ -47,6 +47,12 @@ await client.query("alter table public.usuarios add column if not exists title t
 await client.query("alter table public.usuarios add column if not exists phone text not null default ''");
 await client.query('alter table public.usuarios add column if not exists allowed_client_ids jsonb');
 
+// Indexes on the foreign keys used by the equipment history and photo lookups
+await client.query('create index if not exists intervenciones_equipment_id_idx on public.intervenciones (equipment_id)');
+await client.query('create index if not exists fotos_intervencion_intervention_id_idx on public.fotos_intervencion (intervention_id)');
+await client.query('create index if not exists fotos_intervencion_equipment_id_idx on public.fotos_intervencion (equipment_id)');
+await client.query('create index if not exists equipos_client_id_idx on public.equipos (client_id)');
+
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',
   'fotos_intervencion', 'codigos_qr', 'configuracion_empresa',

@@ -16,7 +16,8 @@ function buildPoolConfig(): PoolConfig {
       // Serverless functions: keep the pool small, Supabase's pooler multiplexes.
       max: process.env.VERCEL ? 3 : 10,
       connectionTimeoutMillis: 15000,
-      idleTimeoutMillis: 10000,
+      // Keep connections open between requests: opening a new TLS connection costs several round trips
+      idleTimeoutMillis: 60000,
     };
   }
   return {

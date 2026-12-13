@@ -37,7 +37,15 @@ await build({
 fs.writeFileSync(
   path.join(funcDir, '.vc-config.json'),
   JSON.stringify(
-    { runtime: 'nodejs22.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false, maxDuration: 30 },
+    {
+      runtime: 'nodejs22.x',
+      handler: 'index.mjs',
+      launcherType: 'Nodejs',
+      shouldAddHelpers: false,
+      maxDuration: 30,
+      // Run next to the Supabase database (ap-southeast-2, Sydney): each query stays local
+      regions: ['syd1'],
+    },
     null,
     2,
   ),
