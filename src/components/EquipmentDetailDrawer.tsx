@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Camera, ClipboardPlus, FileDown, QrCode, Wrench, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, ChevronLeft, ChevronRight, ClipboardPlus, FileDown, QrCode, Wrench, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { ImageLightbox, LightboxImage } from './ImageLightbox.tsx';
 import {
@@ -23,6 +23,11 @@ interface EquipmentDetailDrawerProps {
   onOpenMaintenanceModal: (equipment: EquipmentFull) => void;
   /** Cliente profile: hide the buttons that change data. */
   readOnly?: boolean;
+  /** Place of this equipment in the list it was opened from (0-based). */
+  position?: { index: number; total: number };
+  /** Go to the previous / next equipment (undefined at the ends of the list). */
+  onPrev?: () => void;
+  onNext?: () => void;
 }
 
 export function EquipmentDetailDrawer({
@@ -34,7 +39,14 @@ export function EquipmentDetailDrawer({
   onOpenQrModal,
   readOnly = false,
   onOpenMaintenanceModal,
+  position,
+  onPrev,
+  onNext,
 }: EquipmentDetailDrawerProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const touchRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const [slideFrom, setSlideFrom] = useState<'left' | 'right' | null>(null);
+  const [dragX, setDragX] = useState(0);
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
   const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +67,70 @@ export function EquipmentDetailDrawer({
       active = false;
     };
   }, [equipment.id, equipment.interventionsCount, equipment.updatedAt, refreshTrigger]);
+
+  // New equipment: start at the top of the panel.
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [equipment.id]);
+
+  function goPrev() {
+    if (!onPrev) return;
+    setSlideFrom('left');
+    onPrev();
+  }
+  function goNext() {
+    if (!onNext) return;
+    setSlideFrom('right');
+    onNext();
+  }
+
+  // Arrow keys on desktop (not while the photo viewer is open).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (lightbox) return;
+      const target = e.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (e.key === 'ArrowLeft') goPrev();
+      else if (e.key === 'ArrowRight') goNext();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  function handleTouchStart(e: React.TouchEvent) {
+    if (lightbox || e.touches.length !== 1) {
+      touchRef.current = null;
+      return;
+    }
+    touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  }
+  function handleTouchMove(e: React.TouchEvent) {
+    const start = touchRef.current;
+    if (!start || lightbox) return;
+    const dx = e.touches[0].clientX - start.x;
+    const dy = e.touches[0].clientY - start.y;
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      // Resist when there is nothing in that direction.
+      const blocked = (dx > 0 && !onPrev) || (dx < 0 && !onNext);
+      setDragX(blocked ? dx * 0.2 : dx * 0.6);
+    } else if (dragX !== 0 && Math.abs(dy) > Math.abs(dx)) {
+      setDragX(0);
+    }
+  }
+  function handleTouchEnd(e: React.TouchEvent) {
+    const start = touchRef.current;
+    touchRef.current = null;
+    setDragX(0);
+    if (!start || lightbox) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const fast = Date.now() - start.t < 300 && Math.abs(dx) > 40;
+    if ((Math.abs(dx) > 70 || fast) && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      if (dx < 0) goNext();
+      else goPrev();
+    }
+  }
 
   const statusMeta = OPERATIONAL_STATUS_META[equipment.operationalStatus];
   const maintHealth = computeMaintenanceHealth(equipment.currentHourMeter, equipment.maintenance);
@@ -84,7 +160,16 @@ export function EquipmentDetailDrawer({
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-xs">
-      <div className="w-full max-w-2xl bg-white h-full shadow-2xl border-l border-zinc-200 flex flex-col">
+      <div
+        className="w-full max-w-2xl bg-white h-full shadow-2xl border-l border-zinc-200 flex flex-col overflow-hidden"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={() => {
+          touchRef.current = null;
+          setDragX(0);
+        }}
+      >
         <div
           className="px-4 sm:px-6 py-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between gap-4"
           style={{ paddingTop: 'calc(1rem + env(safe-area-inset-top))' }}
@@ -95,6 +180,31 @@ export function EquipmentDetailDrawer({
             </div>
             <h2 className="text-lg font-bold text-zinc-900 truncate">{equipment.name}</h2>
           </div>
+          {position && position.total > 1 && (
+            <div className="ml-auto flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={goPrev}
+                disabled={!onPrev}
+                className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-lg hover:bg-zinc-200/70 transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                aria-label="Equipo anterior"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <span className="text-xs font-semibold text-zinc-500 tabular-nums min-w-[3.25rem] text-center">
+                {position.index + 1} / {position.total}
+              </span>
+              <button
+                type="button"
+                onClick={goNext}
+                disabled={!onNext}
+                className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-lg hover:bg-zinc-200/70 transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                aria-label="Equipo siguiente"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -106,8 +216,17 @@ export function EquipmentDetailDrawer({
         </div>
 
         <div
-          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6"
-          style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}
+          ref={scrollRef}
+          key={equipment.id}
+          className={`flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-6 ${
+            dragX === 0 && slideFrom === 'right' ? 'drawer-slide-from-right' : ''
+          } ${dragX === 0 && slideFrom === 'left' ? 'drawer-slide-from-left' : ''}`}
+          style={{
+            paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))',
+            transform: dragX ? `translateX(${dragX}px)` : undefined,
+            touchAction: 'pan-y',
+          }}
+          onAnimationEnd={() => setSlideFrom(null)}
         >
           {/* Top summary */}
           <div className="space-y-4">

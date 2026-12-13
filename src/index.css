@@ -51,3 +51,18 @@
     display: none !important;
   }
 }
+
+/* Equipment drawer: slide in when swiping to the next / previous equipment */
+@keyframes drawer-slide-from-right {
+  from { transform: translateX(40%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes drawer-slide-from-left {
+  from { transform: translateX(-40%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.drawer-slide-from-right { animation: drawer-slide-from-right 0.22s ease-out; }
+.drawer-slide-from-left { animation: drawer-slide-from-left 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer-slide-from-right, .drawer-slide-from-left { animation: none; }
+}

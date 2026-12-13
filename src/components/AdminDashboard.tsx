@@ -1052,6 +1052,19 @@ export function AdminDashboard({
   // Cliente sees its own company straight away (no client list)
   const shownClientId = readOnly ? (clients[0]?.id ?? null) : selectedClientId;
 
+  // Order used to swipe between equipment inside the detail drawer: the list
+  // the user was looking at (with its filters), else every equipment by code.
+  const drawerNavList = (() => {
+    if (!drawerEquipment) return [] as EquipmentFull[];
+    let list: EquipmentFull[] = sortedEquipment;
+    if (activeTab === 'equipment') list = filteredEquipment;
+    else if (activeTab === 'maintenance') list = maintenanceSortedEquipment;
+    else if (activeTab === 'clients' && shownClientId !== null)
+      list = sortedEquipment.filter((e) => e.clientId === shownClientId);
+    return list.some((e) => e.id === drawerEquipment.id) ? list : sortedEquipment;
+  })();
+  const drawerNavIndex = drawerEquipment ? drawerNavList.findIndex((e) => e.id === drawerEquipment.id) : -1;
+
   const navItems: { id: AdminTab; label: string; icon: typeof Truck }[] = [
     { id: 'equipment', label: 'Equipos y Flota', icon: Truck },
     { id: 'interventions', label: 'Intervenciones', icon: ClipboardList },
@@ -3486,6 +3499,13 @@ export function AdminDashboard({
           onOpenQrModal={(eq) => setQrModalEquipment(eq)}
           onOpenMaintenanceModal={(eq) => setMaintModalEquipment(eq)}
           readOnly={readOnly}
+          position={drawerNavIndex >= 0 ? { index: drawerNavIndex, total: drawerNavList.length } : undefined}
+          onPrev={drawerNavIndex > 0 ? () => setDrawerEquipmentId(drawerNavList[drawerNavIndex - 1].id) : undefined}
+          onNext={
+            drawerNavIndex >= 0 && drawerNavIndex < drawerNavList.length - 1
+              ? () => setDrawerEquipmentId(drawerNavList[drawerNavIndex + 1].id)
+              : undefined
+          }
         />
       )}
 
