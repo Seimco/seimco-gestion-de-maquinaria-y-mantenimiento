@@ -28,11 +28,15 @@ import {
   InterventionRecord,
   OPERATIONAL_STATUS_META,
   WORK_TYPE_META,
+  OperationalStatus,
   computeMaintenanceHealth,
   formatDateDisplay,
   formatHourMeter,
+  formatHoursOrNA,
+  formatRemainingHours,
 } from '../types.ts';
 import {
+  STATUS_PDF_COLOR,
   loadImageAsJpegDataUrl,
   type ClientReportPdfPayload,
   type EquipmentPdfPayload,
@@ -44,6 +48,9 @@ const DARK = '18181B';
 const MUTED = '52525B';
 const LIGHT_BG = 'F4F4F5';
 const STRIPE_BG = 'FAFAFA';
+/** Status text colour (same as the PDF): green, yellow, red, blue. */
+const statusHex = (s: OperationalStatus) =>
+  (STATUS_PDF_COLOR[s] || [24, 24, 27]).map((c) => c.toString(16).padStart(2, '0')).join('').toUpperCase();
 const LINE = 'D4D4D8';
 const FONT = 'Calibri';
 /** A4 content width in DXA (twentieths of a point) with 14 mm margins. */
@@ -237,8 +244,8 @@ async function identificationBlock(eq: Identification) {
     ['Modelo:', eq.model],
     ['Número de serie:', eq.serialNumber],
     ['Año fabricación:', eq.manufactureYear ? String(eq.manufactureYear) : '—'],
-    ['Horómetro actual:', `${formatHourMeter(eq.currentHourMeter)} h`],
-    ['Estado operativo:', opLabel],
+    ['Horómetro actual:', formatHoursOrNA(eq.currentHourMeter, eq.hasHourMeter !== false)],
+    ['Estado operativo:', opLabel.toUpperCase()],
   ];
   const photo = await loadImage(eq.photoUrl);
   if (!photo) return labelValueTable(specs);
@@ -523,28 +530,33 @@ export async function buildClientReportDocx(payload: ClientReportPdfPayload): Pr
     ...sectionBar(`2. RESUMEN DE EQUIPOS (${payload.equipment.length})`),
   ];
 
-  const widths = [1300, CONTENT_W - 1300 - 1300 - 1900 - 1900 - 900, 1300, 1900, 1900, 900];
-  const heads = ['Código', 'Equipo', 'Horómetro', 'Estado', 'Mantención', 'Interv.'];
+  const widths = [1300, CONTENT_W - 1300 - 1250 - 2150 - 1600 - 800, 1250, 2150, 1600, 800];
+  const heads = ['Código', 'Equipo', 'Horómetro', 'Estado operativo', 'Horas restantes', 'Interv.'];
   const summaryRows = [
     new TableRow({
       tableHeader: true,
       children: heads.map((h, i) => cell([para([run(h, { bold: true, color: 'FFFFFF', size: 16 })])], { width: widths[i], fill: DARK })),
     }),
     ...payload.equipment.map((eq, idx) => {
-      const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
-      const alert = !!eq.maintenance && health.status !== 'VIGENTE';
+      const hasHours = eq.hasHourMeter !== false;
+      const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance, hasHours);
+      const overdue = hasHours && !!eq.maintenance && health.remainingHours <= 0;
       const values = [
         eq.internalCode,
         `${eq.name} · ${eq.brand} ${eq.model}`.trim(),
-        `${formatHourMeter(eq.currentHourMeter)} h`,
-        OPERATIONAL_STATUS_META[eq.operationalStatus]?.shortLabel || eq.operationalStatus,
-        eq.maintenance ? health.label : 'Sin pauta',
+        formatHoursOrNA(eq.currentHourMeter, hasHours),
+        (OPERATIONAL_STATUS_META[eq.operationalStatus]?.label || eq.operationalStatus).toUpperCase(),
+        formatRemainingHours(health, !!eq.maintenance),
         String(eq.interventions.length),
       ];
       return new TableRow({
         cantSplit: true,
         children: values.map((v, i) =>
-          cell([para([run(v || '—', { bold: i === 0, color: i === 4 && alert ? RED : DARK, size: 16 })])], {
+          cell([para([run(v || '—', {
+            bold: i === 0 || i === 3 || (i === 4 && overdue),
+            color: i === 3 ? statusHex(eq.operationalStatus) : i === 4 && overdue ? RED : DARK,
+            size: 16,
+          })])], {
             width: widths[i],
             fill: idx % 2 === 1 ? STRIPE_BG : undefined,
             valign: VerticalAlign.TOP,
@@ -589,16 +601,19 @@ export async function buildClientReportDocx(payload: ClientReportPdfPayload): Pr
       children.push(para([run('Sin pauta de mantención asignada.', { italics: true, color: '71717A' })]));
     } else {
       const m = eq.maintenance;
-      const health = computeMaintenanceHealth(eq.currentHourMeter, m);
+      const hasHours = eq.hasHourMeter !== false;
+      const health = computeMaintenanceHealth(eq.currentHourMeter, m, hasHours);
       children.push(
         labelValueTable([
-          ['Última mantención:', `${formatDateDisplay(m.lastMaintenanceDate)} · ${formatHourMeter(m.lastMaintenanceHours)} h`],
-          ['Intervalo:', `Cada ${formatHourMeter(m.intervalHours)} h`],
+          ['Última mantención:', `${formatDateDisplay(m.lastMaintenanceDate)} · ${formatHoursOrNA(m.lastMaintenanceHours, hasHours)}`],
+          ['Intervalo:', hasHours ? `Cada ${formatHourMeter(m.intervalHours)} h` : 'N/A'],
           [
             'Próxima mantención:',
-            `${formatHourMeter(m.nextMaintenanceHours)} h${m.estimatedNextDate ? ` (estimada ${formatDateDisplay(m.estimatedNextDate)})` : ''}`,
+            hasHours
+              ? `${formatHourMeter(m.nextMaintenanceHours)} h${m.estimatedNextDate ? ` (estimada ${formatDateDisplay(m.estimatedNextDate)})` : ''}`
+              : 'N/A',
           ],
-          ['Estado:', health.label],
+          ['Horas restantes:', formatRemainingHours(health, true)],
         ])
       );
     }

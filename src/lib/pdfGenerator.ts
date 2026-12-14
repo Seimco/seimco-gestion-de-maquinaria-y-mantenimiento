@@ -55,6 +55,14 @@ export async function loadImageAsJpegDataUrl(
   }
 }
 
+/** Bold status colours used in the reports: green, yellow, red, blue. */
+export const STATUS_PDF_COLOR: Record<OperationalStatus, [number, number, number]> = {
+  OPERATIVO: [21, 128, 61],
+  OPERATIVO_CON_OBSERVACIONES: [202, 138, 4],
+  FUERA_DE_SERVICIO: [185, 28, 28],
+  EN_MANTENIMIENTO: [29, 78, 216],
+};
+
 /** A4 portrait report document (no watermark). */
 export function createReportDoc(_companyName?: string | null): jsPDF {
   return new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -145,7 +153,7 @@ async function drawEquipmentIdentification(doc: jsPDF, payload: EquipmentIdentif
     ['Número de serie:', payload.serialNumber],
     ['Año fabricación:', payload.manufactureYear ? String(payload.manufactureYear) : '—'],
     ['Horómetro actual:', formatHoursOrNA(payload.currentHourMeter, payload.hasHourMeter !== false)],
-    ['Estado operativo:', opLabel],
+    ['Estado operativo:', opLabel.toUpperCase()],
   ];
 
   let specY = y + 3;
@@ -154,8 +162,12 @@ async function drawEquipmentIdentification(doc: jsPDF, payload: EquipmentIdentif
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(82, 82, 91);
     doc.text(label, margin, specY);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(24, 24, 27);
+    const isStatus = label === 'Estado operativo:';
+    doc.setFont('helvetica', isStatus ? 'bold' : 'normal');
+    const valColor: [number, number, number] = isStatus
+      ? STATUS_PDF_COLOR[payload.operationalStatus] || [24, 24, 27]
+      : [24, 24, 27];
+    doc.setTextColor(...valColor);
     const wrapped = doc.splitTextToSize(val || '—', infoWidth - 36);
     doc.text(wrapped, margin + 35, specY);
     specY += Math.max(5.2, wrapped.length * 4.2);
@@ -679,8 +691,9 @@ export async function buildClientReportPdfDoc(payload: ClientReportPdfPayload): 
 
   // 2. Summary table
   y = sectionBar(`2. RESUMEN DE EQUIPOS (${payload.equipment.length})`, y);
-  const cols = [24, contentWidth - 24 - 24 - 34 - 34 - 16, 24, 34, 34, 16];
-  const heads = ['Código', 'Equipo', 'Horómetro', 'Estado', 'Mantención', 'Interv.'];
+  // Código | Equipo | Horómetro | Estado operativo | Horas restantes | Intervenciones
+  const cols = [24, contentWidth - 24 - 22 - 38 - 28 - 14, 22, 38, 28, 14];
+  const heads = ['Código', 'Equipo', 'Horómetro', 'Estado operativo', 'Horas restantes', 'Interv.'];
   const drawHead = (startY: number) => {
     doc.setFillColor(24, 24, 27);
     doc.rect(margin, startY, contentWidth, 7.5, 'F');
@@ -696,13 +709,15 @@ export async function buildClientReportPdfDoc(payload: ClientReportPdfPayload): 
   };
   y = drawHead(y);
   payload.equipment.forEach((eq, idx) => {
-    const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+    const hasHours = eq.hasHourMeter !== false;
+    const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance, hasHours);
+    const overdue = hasHours && Boolean(eq.maintenance) && health.remainingHours <= 0;
     const cells = [
       eq.internalCode,
       `${eq.name} · ${eq.brand} ${eq.model}`.trim(),
-      `${formatHourMeter(eq.currentHourMeter)} h`,
-      OPERATIONAL_STATUS_META[eq.operationalStatus]?.shortLabel || eq.operationalStatus,
-      eq.maintenance ? health.label : 'Sin pauta',
+      formatHoursOrNA(eq.currentHourMeter, hasHours),
+      (OPERATIONAL_STATUS_META[eq.operationalStatus]?.label || eq.operationalStatus).toUpperCase(),
+      formatRemainingHours(health, Boolean(eq.maintenance)),
       String(eq.interventions.length),
     ];
     doc.setFontSize(8);
@@ -721,8 +736,14 @@ export async function buildClientReportPdfDoc(payload: ClientReportPdfPayload): 
     let x = margin;
     wrapped.forEach((w, ci) => {
       doc.rect(x, y, cols[ci], h);
-      doc.setFont('helvetica', ci === 0 ? 'bold' : 'normal');
-      doc.setTextColor(ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 185 : 24, ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 28 : 24, ci === 4 && health.status !== 'VIGENTE' && eq.maintenance ? 28 : 27);
+      const statusCol = ci === 3;
+      doc.setFont('helvetica', ci === 0 || statusCol || (ci === 4 && overdue) ? 'bold' : 'normal');
+      const color: [number, number, number] = statusCol
+        ? STATUS_PDF_COLOR[eq.operationalStatus] || [24, 24, 27]
+        : ci === 4 && overdue
+          ? [185, 28, 28]
+          : [24, 24, 27];
+      doc.setTextColor(...color);
       doc.text(w, x + 2, y + 4.8);
       x += cols[ci];
     });
@@ -772,12 +793,13 @@ export async function buildClientReportPdfDoc(payload: ClientReportPdfPayload): 
       ey += 8;
     } else {
       const m = eq.maintenance;
-      const health = computeMaintenanceHealth(eq.currentHourMeter, m);
+      const hasHours = eq.hasHourMeter !== false;
+      const health = computeMaintenanceHealth(eq.currentHourMeter, m, hasHours);
       const mRows: Array<[string, string]> = [
-        ['Última mantención:', `${formatDateDisplay(m.lastMaintenanceDate)} · ${formatHourMeter(m.lastMaintenanceHours)} h`],
-        ['Intervalo:', `Cada ${formatHourMeter(m.intervalHours)} h`],
-        ['Próxima mantención:', `${formatHourMeter(m.nextMaintenanceHours)} h${m.estimatedNextDate ? ` (estimada ${formatDateDisplay(m.estimatedNextDate)})` : ''}`],
-        ['Estado:', health.label],
+        ['Última mantención:', `${formatDateDisplay(m.lastMaintenanceDate)} · ${formatHoursOrNA(m.lastMaintenanceHours, hasHours)}`],
+        ['Intervalo:', hasHours ? `Cada ${formatHourMeter(m.intervalHours)} h` : 'N/A'],
+        ['Próxima mantención:', hasHours ? `${formatHourMeter(m.nextMaintenanceHours)} h${m.estimatedNextDate ? ` (estimada ${formatDateDisplay(m.estimatedNextDate)})` : ''}` : 'N/A'],
+        ['Horas restantes:', formatRemainingHours(health, true)],
       ];
       for (const [label, val] of mRows) {
         doc.setFont('helvetica', 'bold');
