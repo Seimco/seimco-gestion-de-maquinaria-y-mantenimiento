@@ -146,6 +146,8 @@ export function AdminDashboard({
   const [groupFilter, setGroupFilter] = useState<CategoryGroup | 'ALL'>('ALL');
   // Equipos y Flota: one specific category from the catalogue ('' = all)
   const [categoryFilter, setCategoryFilter] = useState<string>('');
+  // Equipos y Flota: quick filter set by the summary cards (no dropdown)
+  const [cardMaintFilter, setCardMaintFilter] = useState<'ALL' | 'PROXIMO' | 'VENCIDO'>('ALL');
 
   // Modals & Drawers
   const [equipmentModalOpen, setEquipmentModalOpen] = useState(false);
@@ -467,6 +469,10 @@ export function AdminDashboard({
       if (clientFilter && item.clientId !== clientFilter) return false;
       if (statusFilter !== 'ALL' && item.operationalStatus !== statusFilter) return false;
       if (categoryFilter && categoryKey(item.category) !== categoryFilter) return false;
+      if (cardMaintFilter !== 'ALL') {
+        const h = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
+        if (h.noHourMeter || !item.maintenance || h.status !== cardMaintFilter) return false;
+      }
       if (!q) return true;
       return (
         item.internalCode.toLowerCase().includes(q) ||
@@ -477,7 +483,7 @@ export function AdminDashboard({
         (item.client?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [sortedEquipment, searchQuery, clientFilter, statusFilter, categoryFilter]);
+  }, [sortedEquipment, searchQuery, clientFilter, statusFilter, categoryFilter, cardMaintFilter]);
 
   const maintenanceSortedEquipment = useMemo(() => {
     const priority: Record<MaintenanceHealth, number> = {
@@ -1025,12 +1031,15 @@ export function AdminDashboard({
     );
   }
 
-  /** KPI card: open Próximas Mantenciones showing only upcoming or overdue maintenance. */
-  function openMaintenanceWith(status: 'PROXIMO' | 'VENCIDO') {
-    clearFleetFilters();
-    setMaintFilter(status);
-    setActiveTab('maintenance');
-    window.scrollTo({ top: 0 });
+  /** Summary cards: one quick filter at a time on the equipment table ('ALL' = whole fleet). Same card again = all. */
+  function applyCardFilter(card: 'ALL' | 'OPERATIVO' | 'PROXIMO' | 'VENCIDO') {
+    const current = statusFilter === 'OPERATIVO' ? 'OPERATIVO' : cardMaintFilter;
+    const next = card === current ? 'ALL' : card;
+    setSearchQuery('');
+    setClientFilter(0);
+    setCategoryFilter('');
+    setStatusFilter(next === 'OPERATIVO' ? 'OPERATIVO' : 'ALL');
+    setCardMaintFilter(next === 'PROXIMO' || next === 'VENCIDO' ? next : 'ALL');
   }
 
   function clearFleetFilters() {
@@ -1450,69 +1459,59 @@ export function AdminDashboard({
           {/* KPI Strip */}
           {activeTab === 'equipment' && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  // Show the whole fleet
-                  setSearchQuery('');
-                  setClientFilter(0);
-                  setStatusFilter('ALL');
-                  setCategoryFilter('');
-                }}
-                className={`${KPI_CARD} ${
-                  !searchQuery && !clientFilter && statusFilter === 'ALL' && !categoryFilter ? 'ring-2 ring-zinc-900/10' : ''
-                }`}
-                title="Ver todos los equipos"
-              >
-                <div className="text-xs font-medium text-zinc-500">Equipos registrados</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-zinc-950 mt-1">
-                  {kpis.totalEquiposActivados}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-1">Toda la flota habilitada</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  // Toggle: only operational equipment / back to all
-                  const on = statusFilter === 'OPERATIVO';
-                  setSearchQuery('');
-                  setClientFilter(0);
-                  setCategoryFilter('');
-                  setStatusFilter(on ? 'ALL' : 'OPERATIVO');
-                }}
-                className={`${KPI_CARD} ${statusFilter === 'OPERATIVO' ? 'border-emerald-400 ring-2 ring-emerald-500/20' : ''}`}
-                title="Ver solo los equipos operativos"
-              >
-                <div className="text-xs font-medium text-zinc-500">Operativos</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-                  {kpis.operativos}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-1">En estado operativo</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => openMaintenanceWith('PROXIMO')}
-                className={KPI_CARD}
-                title="Ver las mantenciones próximas a vencer"
-              >
-                <div className="text-xs font-medium text-zinc-500">Próximos a vencer</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
-                  {kpis.proximasAVencer}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-1">Mantención cercana</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => openMaintenanceWith('VENCIDO')}
-                className={KPI_CARD}
-                title="Ver las mantenciones vencidas"
-              >
-                <div className="text-xs font-medium text-zinc-500">Vencidos</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-red-700 mt-1">
-                  {kpis.vencidas}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-1">Mantención vencida</div>
-              </button>
+              {([
+                {
+                  id: 'ALL',
+                  title: 'Equipos registrados',
+                  value: kpis.totalEquiposActivados,
+                  hint: 'Toda la flota habilitada',
+                  color: 'text-zinc-950',
+                  activeClass: 'border-zinc-400 ring-2 ring-zinc-900/10',
+                  active: !searchQuery && !clientFilter && statusFilter === 'ALL' && !categoryFilter && cardMaintFilter === 'ALL',
+                },
+                {
+                  id: 'OPERATIVO',
+                  title: 'Operativos',
+                  value: kpis.operativos,
+                  hint: 'En estado operativo',
+                  color: 'text-emerald-700',
+                  activeClass: 'border-emerald-400 ring-2 ring-emerald-500/20',
+                  active: statusFilter === 'OPERATIVO' && cardMaintFilter === 'ALL',
+                },
+                {
+                  id: 'PROXIMO',
+                  title: 'Próximos a vencer',
+                  value: kpis.proximasAVencer,
+                  hint: 'Mantención cercana',
+                  color: 'text-amber-700',
+                  activeClass: 'border-amber-400 ring-2 ring-amber-500/20',
+                  active: cardMaintFilter === 'PROXIMO',
+                },
+                {
+                  id: 'VENCIDO',
+                  title: 'Vencidos',
+                  value: kpis.vencidas,
+                  hint: 'Mantención vencida',
+                  color: 'text-red-700',
+                  activeClass: 'border-red-400 ring-2 ring-red-500/20',
+                  active: cardMaintFilter === 'VENCIDO',
+                },
+              ] as const).map((card) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => applyCardFilter(card.id)}
+                  aria-pressed={card.active}
+                  className={`${KPI_CARD} ${card.active ? card.activeClass : ''}`}
+                  title={card.active && card.id !== 'ALL' ? 'Quitar filtro' : `Ver: ${card.title.toLowerCase()}`}
+                >
+                  <div className="text-xs font-medium text-zinc-500">{card.title}</div>
+                  <div className={`text-2xl font-bold font-mono tabular-nums mt-1 ${card.color}`}>{card.value}</div>
+                  <div className="text-[11px] text-zinc-500 mt-1">
+                    {card.active && card.id !== 'ALL' ? 'Filtro activo · tocar para quitar' : card.hint}
+                  </div>
+                </button>
+              ))}
             </div>
           )}
 
@@ -1648,6 +1647,7 @@ export function AdminDashboard({
                       setClientFilter(0);
                       setStatusFilter('ALL');
                       setCategoryFilter('');
+                      setCardMaintFilter('ALL');
                     }}
                     className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
                   >
