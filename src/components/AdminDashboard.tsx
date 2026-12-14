@@ -103,6 +103,8 @@ interface AdminDashboardProps {
 }
 
 /** Shared look for every filter dropdown: same size and style as the view switcher (Lista / Iconos / ...). */
+const KPI_CARD =
+  'text-left bg-white border border-zinc-200 rounded-xl p-4 cursor-pointer transition-colors hover:border-zinc-400 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/40';
 const FILTER_SELECT =
   'h-10 w-full sm:w-40 pl-2.5 pr-6 text-xs font-medium sm:font-semibold text-zinc-700 bg-zinc-100 border border-zinc-200 rounded-lg cursor-pointer hover:bg-zinc-200/60 focus:outline-none focus:border-red-600';
 
@@ -1023,6 +1025,14 @@ export function AdminDashboard({
     );
   }
 
+  /** KPI card: open Próximas Mantenciones showing only upcoming or overdue maintenance. */
+  function openMaintenanceWith(status: 'PROXIMO' | 'VENCIDO') {
+    clearFleetFilters();
+    setMaintFilter(status);
+    setActiveTab('maintenance');
+    window.scrollTo({ top: 0 });
+  }
+
   function clearFleetFilters() {
     setSearchQuery('');
     setClientFilter(0);
@@ -1440,7 +1450,20 @@ export function AdminDashboard({
           {/* KPI Strip */}
           {activeTab === 'equipment' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+              <button
+                type="button"
+                onClick={() => {
+                  // Show the whole fleet
+                  setSearchQuery('');
+                  setClientFilter(0);
+                  setStatusFilter('ALL');
+                  setCategoryFilter('');
+                }}
+                className={`${KPI_CARD} ${
+                  !searchQuery && !clientFilter && statusFilter === 'ALL' && !categoryFilter ? 'ring-2 ring-zinc-900/10' : ''
+                }`}
+                title="Ver todos los equipos"
+              >
                 <div className="text-xs font-medium text-zinc-500">Total de equipos activados</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-zinc-950 mt-1">
                   {kpis.totalEquiposActivados}
@@ -1448,8 +1471,20 @@ export function AdminDashboard({
                 <div className="text-[11px] text-zinc-500 mt-1">
                   Equipos registrados y habilitados en la plataforma
                 </div>
-              </div>
-              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  // Toggle: only operational equipment / back to all
+                  const on = statusFilter === 'OPERATIVO';
+                  setSearchQuery('');
+                  setClientFilter(0);
+                  setCategoryFilter('');
+                  setStatusFilter(on ? 'ALL' : 'OPERATIVO');
+                }}
+                className={`${KPI_CARD} ${statusFilter === 'OPERATIVO' ? 'border-emerald-400 ring-2 ring-emerald-500/20' : ''}`}
+                title="Ver solo los equipos operativos"
+              >
                 <div className="text-xs font-medium text-zinc-500">Equipos operativos</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
                   {kpis.operativos}
@@ -1457,8 +1492,20 @@ export function AdminDashboard({
                 <div className="text-[11px] text-zinc-500 mt-1">
                   Actualmente en estado operativo
                 </div>
-              </div>
-              <div className="bg-white border border-zinc-200 rounded-xl p-4">
+              </button>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openMaintenanceWith('PROXIMO')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openMaintenanceWith('PROXIMO');
+                  }
+                }}
+                className={KPI_CARD}
+                title="Ver las mantenciones próximas a vencer"
+              >
                 <div className="text-xs font-medium text-zinc-500">
                   Mantenciones próximas a vencer
                 </div>
@@ -1466,11 +1513,23 @@ export function AdminDashboard({
                   {kpis.proximasAVencer}
                 </div>
                 <div className="text-[11px] text-zinc-500 mt-1">
-                  {kpis.vencidas > 0
-                    ? `Según horómetro e intervalo · ${kpis.vencidas} ${
-                        kpis.vencidas === 1 ? 'vencida' : 'vencidas'
-                      }`
-                    : 'Según horómetro e intervalo configurado'}
+                  Según horómetro e intervalo
+                  {kpis.vencidas > 0 && (
+                    <>
+                      {' · '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openMaintenanceWith('VENCIDO');
+                        }}
+                        className="font-semibold text-red-700 underline underline-offset-2 hover:text-red-800"
+                        title="Ver las mantenciones vencidas"
+                      >
+                        {kpis.vencidas} {kpis.vencidas === 1 ? 'vencida' : 'vencidas'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
