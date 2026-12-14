@@ -138,6 +138,9 @@ export function AdminDashboard({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [maintFilter, setMaintFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  // Interventions and Maintenance tabs: equipment and category group (Vehículos / Grúas / Grupos electrógenos)
+  const [equipFilter, setEquipFilter] = useState<number>(0);
+  const [groupFilter, setGroupFilter] = useState<CategoryGroup | 'ALL'>('ALL');
 
   // Modals & Drawers
   const [equipmentModalOpen, setEquipmentModalOpen] = useState(false);
@@ -480,9 +483,12 @@ export function AdminDashboard({
     };
     return equipment.filter((e) => {
       if (clientFilter && e.clientId !== clientFilter) return false;
+      if (equipFilter && e.id !== equipFilter) return false;
+      if (groupFilter !== 'ALL' && e.categoryGroup !== groupFilter) return false;
+      if (statusFilter !== 'ALL' && e.operationalStatus !== statusFilter) return false;
       if (maintFilter !== 'ALL') {
         const h = computeMaintenanceHealth(e.currentHourMeter, e.maintenance, e.hasHourMeter !== false);
-        if (h.status !== maintFilter) return false;
+        if (h.noHourMeter || h.status !== maintFilter) return false;
       }
       return true;
     }).sort((a, b) => {
@@ -493,13 +499,16 @@ export function AdminDashboard({
       }
       return ha.remainingHours - hb.remainingHours;
     });
-  }, [equipment, clientFilter, maintFilter]);
+  }, [equipment, clientFilter, maintFilter, equipFilter, groupFilter, statusFilter]);
 
   const filteredInterventions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return interventions.filter((row) => {
       const eq = row.equipmentId ? equipmentMap.get(row.equipmentId) : undefined;
       if (clientFilter && eq?.clientId !== clientFilter) return false;
+      if (equipFilter && row.equipmentId !== equipFilter) return false;
+      if (groupFilter !== 'ALL' && eq?.categoryGroup !== groupFilter) return false;
+      if (statusFilter !== 'ALL' && eq?.operationalStatus !== statusFilter) return false;
       if (typeFilter !== 'ALL' && row.workType !== typeFilter) return false;
       if (!q) return true;
       return (
@@ -510,7 +519,18 @@ export function AdminDashboard({
         (eq?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [interventions, equipmentMap, clientFilter, typeFilter, searchQuery]);
+  }, [interventions, equipmentMap, clientFilter, typeFilter, searchQuery, equipFilter, groupFilter, statusFilter]);
+
+  /** Equipment shown in the EQUIPO filter: narrowed by the chosen client and category. */
+  const equipFilterOptions = useMemo(
+    () =>
+      sortedEquipment.filter(
+        (e) =>
+          (!clientFilter || e.clientId === clientFilter) &&
+          (groupFilter === 'ALL' || e.categoryGroup === groupFilter)
+      ),
+    [sortedEquipment, clientFilter, groupFilter]
+  );
 
   const kpis = useMemo(() => {
     let operativos = 0;
@@ -950,6 +970,63 @@ export function AdminDashboard({
     } finally {
       setPwSaving(false);
     }
+  }
+
+  /** EQUIPO, CATEGORÍA and ESTADO filters shared by Interventions and Maintenance (combinable with CLIENTES). */
+  function renderFleetFilters() {
+    return (
+      <>
+        <select
+          value={equipFilter}
+          onChange={(e) => setEquipFilter(Number(e.target.value))}
+          className={FILTER_SELECT}
+          aria-label="Filtrar por equipo"
+        >
+          <option value={0}>EQUIPO</option>
+          {equipFilterOptions.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.internalCode} · {e.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={groupFilter}
+          onChange={(e) => {
+            setGroupFilter(e.target.value as CategoryGroup | 'ALL');
+            setEquipFilter(0);
+          }}
+          className={FILTER_SELECT}
+          aria-label="Filtrar por categoría"
+        >
+          <option value="ALL">CATEGORÍA</option>
+          {CATEGORY_GROUPS.map((g) => (
+            <option key={g} value={g}>
+              {CATEGORY_GROUP_META[g].label}
+            </option>
+          ))}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className={FILTER_SELECT}
+          aria-label="Filtrar por estado operativo"
+        >
+          <option value="ALL">ESTADO</option>
+          <option value="OPERATIVO">Operativo</option>
+          <option value="OPERATIVO_CON_OBSERVACIONES">Operativo c/ obs.</option>
+          <option value="FUERA_DE_SERVICIO">Fuera de servicio</option>
+          <option value="EN_MANTENIMIENTO">En mantenimiento</option>
+        </select>
+      </>
+    );
+  }
+
+  function clearFleetFilters() {
+    setSearchQuery('');
+    setClientFilter(0);
+    setEquipFilter(0);
+    setGroupFilter('ALL');
+    setStatusFilter('ALL');
   }
 
   function toggleActionMenu(e: ReactMouseEvent<HTMLButtonElement>, key: string) {
@@ -2063,6 +2140,8 @@ export function AdminDashboard({
                     ))}
                   </select>
 
+                  {renderFleetFilters()}
+
                   <select
                     value={typeFilter}
                     onChange={(e) => setTypeFilter(e.target.value)}
@@ -2144,12 +2223,11 @@ export function AdminDashboard({
                   <p className="text-sm text-zinc-600">
                     No se encontraron registros de intervención que coincidan con la búsqueda actual.
                   </p>
-                  {(searchQuery || clientFilter !== 0 || typeFilter !== 'ALL') && (
+                  {(searchQuery || clientFilter !== 0 || typeFilter !== 'ALL' || equipFilter !== 0 || groupFilter !== 'ALL' || statusFilter !== 'ALL') && (
                     <button
                       type="button"
                       onClick={() => {
-                        setSearchQuery('');
-                        setClientFilter(0);
+                        clearFleetFilters();
                         setTypeFilter('ALL');
                       }}
                       className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
@@ -2441,6 +2519,7 @@ export function AdminDashboard({
                       ))}
                     </select>
                   )}
+                  {renderFleetFilters()}
                   <select
                     value={maintFilter}
                     onChange={(e) => setMaintFilter(e.target.value)}
@@ -2471,7 +2550,17 @@ export function AdminDashboard({
                     {maintenanceSortedEquipment.length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-10 px-4 text-center text-sm text-zinc-500">
-                          No hay equipos que coincidan con los filtros.
+                          <p>No hay equipos que coincidan con los filtros.</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearFleetFilters();
+                              setMaintFilter('ALL');
+                            }}
+                            className="mt-3 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                          >
+                            Limpiar filtros
+                          </button>
                         </td>
                       </tr>
                     )}
