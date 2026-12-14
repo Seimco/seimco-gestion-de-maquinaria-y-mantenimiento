@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 import {
   claimFirstLocalAdmin,
   createAdminUser,
+  createCategory,
   createClient,
   createEquipmentWithPlanAndQr,
   createIntervention,
   deleteAdminUser,
+  deleteCategory,
   deleteClient,
   deleteEquipment,
   deleteIntervention,
@@ -25,6 +27,7 @@ import {
   getInterventionClientId,
   getUserById,
   getUserByUsername,
+  listCategories,
   listClients,
   listInterventionsByEquipment,
   listRecentInterventions,
@@ -40,6 +43,7 @@ import {
 } from './src/db/repository.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
 import { decodeDataUrl, md5, verifyEquipmentPhoto, verifyInterventionPhoto } from './src/lib/photoLinks.ts';
+import { CATEGORY_GROUPS, CategoryGroup } from './src/types.ts';
 import {
   AuthRequest,
   canSeeClient,
@@ -276,11 +280,12 @@ app.get('/api/auth/me', requireAdminAuth, (req: AuthRequest, res) => {
 // ---------- Protected Admin Dashboard & Master Data ----------
 app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
-    const [equipmentList, clientsList, recentInterventions, companySettings] = await Promise.all([
+    const [equipmentList, clientsList, recentInterventions, companySettings, categories] = await Promise.all([
       getAllEquipmentFull(),
       listClients(),
       listRecentInterventions(),
       getCompanySettings(),
+      listCategories(),
     ]);
     const scope = clientScope(req);
     const visibleEquipment = scope ? equipmentList.filter((e) => scope.has(e.clientId)) : equipmentList;
@@ -290,6 +295,7 @@ app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) 
       clients: scope ? clientsList.filter((c) => scope.has(c.id)) : clientsList,
       interventions: scope ? recentInterventions.filter((i) => visibleIds.has(i.equipmentId)) : recentInterventions,
       company: companySettings,
+      categories,
     });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al cargar panel administrativo.' });
@@ -706,6 +712,50 @@ app.put('/api/admin/settings', requireAdminAuth, requireAdminRole, async (req, r
     return res.json(updated);
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al guardar configuración.' });
+  }
+});
+
+// ---------- Equipment categories (read: everyone; add/delete: Admin and Manager) ----------
+app.get('/api/admin/categories', requireAdminAuth, async (_req, res) => {
+  try {
+    return res.json(await listCategories());
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar categorías.' });
+  }
+});
+
+app.post('/api/admin/categories', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 60) {
+      return res.status(400).json({ error: 'Escriba un nombre de categoría (máx. 60 caracteres).' });
+    }
+    if (!CATEGORY_GROUPS.includes(body.group)) {
+      return res.status(400).json({ error: 'Elija el grupo de la categoría.' });
+    }
+    const created = await createCategory({
+      name,
+      group: body.group as CategoryGroup,
+      hasHourMeter: body.hasHourMeter !== false,
+    });
+    return res.status(201).json(created);
+  } catch (error: any) {
+    return res.status(error.status || 500).json({ error: error.message || 'Error al crear la categoría.' });
+  }
+});
+
+app.delete('/api/admin/categories/:id', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const result = await deleteCategory(Number(req.params.id));
+    if (result.inUse > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar: ${result.inUse} equipo(s) usan esta categoría. Cámbieles la categoría primero.`,
+      });
+    }
+    return res.json({ success: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar la categoría.' });
   }
 });
 

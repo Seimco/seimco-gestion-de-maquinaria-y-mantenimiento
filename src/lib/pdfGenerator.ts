@@ -11,6 +11,8 @@ import {
   WORK_TYPE_META,
   formatDateDisplay,
   formatHourMeter,
+  formatHoursOrNA,
+  formatRemainingHours,
 } from '../types.ts';
 
 export async function loadImageAsJpegDataUrl(
@@ -100,6 +102,8 @@ export interface EquipmentPdfPayload {
   serialNumber: string;
   manufactureYear?: number | null;
   currentHourMeter: number;
+  /** false = no hour meter (semitrailers): hours print as N/A. */
+  hasHourMeter?: boolean;
   operationalStatus: OperationalStatus;
   photoUrl?: string;
   interventions: InterventionRecord[];
@@ -140,7 +144,7 @@ async function drawEquipmentIdentification(doc: jsPDF, payload: EquipmentIdentif
     ['Modelo:', payload.model],
     ['Número de serie:', payload.serialNumber],
     ['Año fabricación:', payload.manufactureYear ? String(payload.manufactureYear) : '—'],
-    ['Horómetro actual:', `${formatHourMeter(payload.currentHourMeter)} h`],
+    ['Horómetro actual:', formatHoursOrNA(payload.currentHourMeter, payload.hasHourMeter !== false)],
     ['Estado operativo:', opLabel],
   ];
 

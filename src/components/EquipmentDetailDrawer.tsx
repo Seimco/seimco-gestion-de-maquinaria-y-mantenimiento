@@ -11,6 +11,7 @@ import {
   computeMaintenanceHealth,
   formatDateDisplay,
   formatHourMeter,
+  formatHoursOrNA,
 } from '../types.ts';
 
 interface EquipmentDetailDrawerProps {
@@ -133,7 +134,7 @@ export function EquipmentDetailDrawer({
   }
 
   const statusMeta = OPERATIONAL_STATUS_META[equipment.operationalStatus];
-  const maintHealth = computeMaintenanceHealth(equipment.currentHourMeter, equipment.maintenance);
+  const maintHealth = computeMaintenanceHealth(equipment.currentHourMeter, equipment.maintenance, equipment.hasHourMeter !== false);
 
   async function handleExportHistory() {
     setExportingHistory(true);
@@ -148,6 +149,7 @@ export function EquipmentDetailDrawer({
         serialNumber: equipment.serialNumber,
         manufactureYear: equipment.manufactureYear,
         currentHourMeter: equipment.currentHourMeter,
+        hasHourMeter: equipment.hasHourMeter !== false,
         operationalStatus: equipment.operationalStatus,
         photoUrl: equipment.photoUrl,
         interventions,
@@ -274,7 +276,7 @@ export function EquipmentDetailDrawer({
                   <div className="min-w-0">
                     <div className="text-zinc-500">Horómetro Actual</div>
                     <div className="font-mono font-bold text-base text-zinc-950 tabular-nums">
-                      {formatHourMeter(equipment.currentHourMeter)} h
+                      {formatHoursOrNA(equipment.currentHourMeter, equipment.hasHourMeter !== false)}
                     </div>
                   </div>
                 </div>
@@ -354,7 +356,9 @@ export function EquipmentDetailDrawer({
               <div>
                 <div className="text-zinc-500">Margen restante</div>
                 <div className={`font-mono font-bold tabular-nums ${maintHealth.textClass}`}>
-                  {maintHealth.remainingHours > 0
+                  {maintHealth.noHourMeter
+                    ? 'N/A'
+                    : maintHealth.remainingHours > 0
                     ? `${formatHourMeter(maintHealth.remainingHours)} h`
                     : `Vencido (${formatHourMeter(Math.abs(maintHealth.remainingHours))} h)`}
                 </div>

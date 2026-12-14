@@ -8,7 +8,9 @@ import {
   publicEquipmentPhoto,
 } from '../lib/photoLinks.ts';
 import { db } from './index.ts';
+import { CATEGORY_GROUPS, CategoryGroup, EquipmentCategory, categoryKey } from '../types.ts';
 import {
+  categorias,
   clientes,
   codigosQr,
   configuracionEmpresa,
@@ -42,6 +44,7 @@ export async function ensureSeeded(): Promise<void> {
       try {
         // Ensure default company settings row exists
         const settingsRows = await db.select().from(configuracionEmpresa).limit(1);
+    const cats = await listCategories().catch(() => [] as EquipmentCategory[]);
         if (settingsRows.length === 0) {
           await db.insert(configuracionEmpresa).values({
             companyName: 'SEIMCO',
@@ -598,6 +601,68 @@ export async function deleteClient(id: number) {
   }
 }
 
+// ---------- Equipment categories ----------
+
+/** Default catalogue, created when the table is empty. */
+const DEFAULT_CATEGORIES: Array<Omit<EquipmentCategory, 'id'>> = [
+  { name: 'Grúa horquilla', group: 'GRUAS', hasHourMeter: true },
+  { name: 'Camión', group: 'VEHICULOS', hasHourMeter: true },
+  { name: 'Camioneta', group: 'VEHICULOS', hasHourMeter: true },
+  { name: 'Semirremolque', group: 'VEHICULOS', hasHourMeter: false },
+  { name: 'Grupo electrógeno', group: 'GRUPOS_ELECTROGENOS', hasHourMeter: true },
+];
+
+function toCategory(row: typeof categorias.$inferSelect): EquipmentCategory {
+  return {
+    id: row.id,
+    name: row.name,
+    group: (CATEGORY_GROUPS.includes(row.groupKey as CategoryGroup) ? row.groupKey : 'VEHICULOS') as CategoryGroup,
+    hasHourMeter: row.hasHourMeter,
+  };
+}
+
+export async function listCategories(): Promise<EquipmentCategory[]> {
+  let rows = await db.select().from(categorias).orderBy(categorias.name);
+  if (rows.length === 0) {
+    await db
+      .insert(categorias)
+      .values(DEFAULT_CATEGORIES.map((c) => ({ name: c.name, groupKey: c.group, hasHourMeter: c.hasHourMeter })))
+      .onConflictDoNothing();
+    rows = await db.select().from(categorias).orderBy(categorias.name);
+  }
+  return rows.map(toCategory).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+export async function createCategory(data: { name: string; group: CategoryGroup; hasHourMeter: boolean }) {
+  const name = data.name.replace(/\s+/g, ' ').trim();
+  const existing = await listCategories();
+  if (existing.some((c) => categoryKey(c.name) === categoryKey(name))) {
+    throw Object.assign(new Error('Ya existe una categoría con ese nombre.'), { status: 409 });
+  }
+  const [row] = await db
+    .insert(categorias)
+    .values({ name, groupKey: data.group, hasHourMeter: data.hasHourMeter })
+    .returning();
+  return toCategory(row);
+}
+
+/** Deletes a category unless some equipment still uses it (equipment data is never changed here). */
+export async function deleteCategory(id: number) {
+  const [row] = await db.select().from(categorias).where(eq(categorias.id, id)).limit(1);
+  if (!row) return { deleted: false, inUse: 0 };
+  const used = await db.select({ category: equipos.category }).from(equipos);
+  const inUse = used.filter((u) => categoryKey(u.category) === categoryKey(row.name)).length;
+  if (inUse > 0) return { deleted: false, inUse };
+  await db.delete(categorias).where(eq(categorias.id, id));
+  return { deleted: true, inUse: 0 };
+}
+
+/** Category info for an equipment category name (unknown names: no group, with hour meter). */
+function categoryInfo(name: string, cats: EquipmentCategory[]) {
+  const found = cats.find((c) => categoryKey(c.name) === categoryKey(name));
+  return { categoryGroup: found?.group ?? null, hasHourMeter: found ? found.hasHourMeter : true };
+}
+
 // ---------- Equipment + Maintenance + QR ----------
 
 export async function getAllEquipmentFull() {
@@ -605,7 +670,7 @@ export async function getAllEquipmentFull() {
     await ensureSeeded();
     // Photos are not sent inline: only a fingerprint, turned into a cacheable link below
     const { photoUrl: _photo, ...eqColumns } = getTableColumns(equipos);
-    const [eqRows, clRows, mtRows, qrRows, intCounts] = await Promise.all([
+    const [eqRows, clRows, mtRows, qrRows, intCounts, cats] = await Promise.all([
       db
         .select({
           ...eqColumns,
@@ -620,6 +685,7 @@ export async function getAllEquipmentFull() {
         .select({ equipmentId: intervenciones.equipmentId, n: count() })
         .from(intervenciones)
         .groupBy(intervenciones.equipmentId),
+      listCategories(),
     ]);
 
     const clientMap = new Map(clRows.map((c) => [c.id, c]));
@@ -634,6 +700,7 @@ export async function getAllEquipmentFull() {
       maintenance: maintMap.get(eqItem.id) || null,
       qrCode: qrMap.get(eqItem.id) || null,
       interventionsCount: intCountMap.get(eqItem.id) || 0,
+      ...categoryInfo(eqItem.category, cats),
     }));
   } catch (error) {
     console.error('Failed to fetch equipment list:', error);
@@ -1342,6 +1409,7 @@ export async function getPublicEquipmentByQrToken(qrToken: string) {
     const historyRows = await attachPhotosToInterventions(rawHistoryRows);
 
     const settingsRows = await db.select().from(configuracionEmpresa).limit(1);
+    const cats = await listCategories().catch(() => [] as EquipmentCategory[]);
 
     return {
       qrToken: qr.qrToken,
@@ -1357,6 +1425,7 @@ export async function getPublicEquipmentByQrToken(qrToken: string) {
         currentHourMeter: eqRow.currentHourMeter,
         operationalStatus: eqRow.operationalStatus,
         clientName: clientRow?.name || 'Cliente asignado',
+        hasHourMeter: categoryInfo(eqRow.category, cats).hasHourMeter,
       },
       maintenance: maintRow
         ? {

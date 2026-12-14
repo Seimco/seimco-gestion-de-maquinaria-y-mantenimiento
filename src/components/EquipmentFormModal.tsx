@@ -1,12 +1,140 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
-import { ImagePlus, X } from 'lucide-react';
-import { ClientRecord, EquipmentFull, OperationalStatus } from '../types.ts';
+import { ImagePlus, Trash2, X } from 'lucide-react';
+import {
+  CATEGORY_GROUPS,
+  CATEGORY_GROUP_META,
+  CategoryGroup,
+  ClientRecord,
+  EquipmentCategory,
+  EquipmentFull,
+  OperationalStatus,
+  categoryKey,
+} from '../types.ts';
+import { apiRequest } from '../lib/api.ts';
 
 interface EquipmentFormModalProps {
   clients: ClientRecord[];
   initialEquipment: EquipmentFull | null;
+  categories: EquipmentCategory[];
+  /** Admin and Manager may add and delete categories. */
+  canManageCategories: boolean;
+  onCategoriesChange: (list: EquipmentCategory[]) => void;
   onClose: () => void;
   onSave: (payload: Record<string, unknown>, id?: number) => Promise<void>;
+}
+
+const FIELD =
+  'w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600';
+
+/** Inline catalogue editor: add a category (name, filter group, hour meter) or delete an unused one. */
+function CategoryManager({
+  categories,
+  onChange,
+}: {
+  categories: EquipmentCategory[];
+  onChange: (list: EquipmentCategory[]) => void;
+}) {
+  const [newName, setNewName] = useState('');
+  const [newGroup, setNewGroup] = useState<CategoryGroup>('VEHICULOS');
+  const [newHasHours, setNewHasHours] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function add() {
+    if (!newName.trim()) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const created = await apiRequest<EquipmentCategory>('/api/admin/categories', {
+        method: 'POST',
+        body: { name: newName.trim(), group: newGroup, hasHourMeter: newHasHours },
+      });
+      onChange([...categories, created].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+      setNewName('');
+      setNewHasHours(true);
+    } catch (err: any) {
+      setMsg(err.message || 'No se pudo crear la categoría.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(cat: EquipmentCategory) {
+    if (!window.confirm(`¿Eliminar la categoría "${cat.name}"?`)) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      await apiRequest(`/api/admin/categories/${cat.id}`, { method: 'DELETE' });
+      onChange(categories.filter((c) => c.id !== cat.id));
+    } catch (err: any) {
+      setMsg(err.message || 'No se pudo eliminar la categoría.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 p-3 border border-zinc-200 rounded-lg bg-zinc-50 space-y-3">
+      <ul className="divide-y divide-zinc-200">
+        {categories.map((c) => (
+          <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
+            <div className="min-w-0">
+              <p className="text-sm text-zinc-900 truncate">{c.name}</p>
+              <p className="text-xs text-zinc-500">
+                {CATEGORY_GROUP_META[c.group].label}
+                {c.hasHourMeter ? '' : ' · sin horómetro'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => remove(c)}
+              className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded-md disabled:opacity-50"
+              title="Eliminar categoría"
+              aria-label={`Eliminar ${c.name}`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="grid grid-cols-1 gap-2">
+        <input
+          type="text"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="Nueva categoría"
+          maxLength={60}
+          className={FIELD}
+        />
+        <select value={newGroup} onChange={(e) => setNewGroup(e.target.value as CategoryGroup)} className={FIELD}>
+          {CATEGORY_GROUPS.map((g) => (
+            <option key={g} value={g}>
+              Grupo: {CATEGORY_GROUP_META[g].label}
+            </option>
+          ))}
+        </select>
+        <label className="flex items-center gap-2 text-sm text-zinc-700">
+          <input
+            type="checkbox"
+            checked={newHasHours}
+            onChange={(e) => setNewHasHours(e.target.checked)}
+            className="accent-red-700"
+          />
+          Usa horómetro
+        </label>
+        <button
+          type="button"
+          disabled={busy || !newName.trim()}
+          onClick={add}
+          className="px-3 py-2 text-sm font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg disabled:opacity-50"
+        >
+          Agregar categoría
+        </button>
+      </div>
+      {msg && <p className="text-xs text-red-700">{msg}</p>}
+    </div>
+  );
 }
 
 const PRESET_PHOTOS = [
@@ -19,6 +147,9 @@ const PRESET_PHOTOS = [
 export function EquipmentFormModal({
   clients,
   initialEquipment,
+  categories,
+  canManageCategories,
+  onCategoriesChange,
   onClose,
   onSave,
 }: EquipmentFormModalProps) {
@@ -29,7 +160,15 @@ export function EquipmentFormModal({
   );
   const [internalCode, setInternalCode] = useState(initialEquipment?.internalCode || '');
   const [name, setName] = useState(initialEquipment?.name || '');
-  const [category, setCategory] = useState(initialEquipment?.category || 'Grúa Horquilla');
+  // Use the catalogue spelling when the stored text matches a category; keep unknown legacy text as is.
+  const [category, setCategory] = useState(() => {
+    const stored = initialEquipment?.category || '';
+    const match = categories.find((c) => categoryKey(c.name) === categoryKey(stored || 'Grúa horquilla'));
+    return match ? match.name : stored;
+  });
+  const [manageCategories, setManageCategories] = useState(false);
+  const selectedCategory = categories.find((c) => categoryKey(c.name) === categoryKey(category));
+  const noHourMeter = selectedCategory ? !selectedCategory.hasHourMeter : false;
   const [brand, setBrand] = useState(initialEquipment?.brand || '');
   const [model, setModel] = useState(initialEquipment?.model || '');
   const [serialNumber, setSerialNumber] = useState(initialEquipment?.serialNumber || '');
@@ -235,15 +374,32 @@ export function EquipmentFormModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Categoría *</label>
-                <input
-                  type="text"
-                  required
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder="Grúa Horquilla / Excavadora / Camión"
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-zinc-700">Categoría *</label>
+                  {canManageCategories && (
+                    <button
+                      type="button"
+                      onClick={() => setManageCategories((v) => !v)}
+                      className="text-xs font-medium text-zinc-700 underline underline-offset-2 hover:text-red-700"
+                    >
+                      {manageCategories ? 'Cerrar' : 'Administrar categorías'}
+                    </button>
+                  )}
+                </div>
+                <select required value={category} onChange={(e) => setCategory(e.target.value)} className={FIELD}>
+                  <option value="" disabled>
+                    Elegir...
+                  </option>
+                  {category && !selectedCategory && <option value={category}>{category} (sin catálogo)</option>}
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                {manageCategories && canManageCategories && (
+                  <CategoryManager categories={categories} onChange={onCategoriesChange} />
+                )}
               </div>
 
               <div>
@@ -310,8 +466,12 @@ export function EquipmentFormModal({
                   required
                   value={currentHourMeter}
                   onChange={(e) => setCurrentHourMeter(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
+                  disabled={noHourMeter}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600 disabled:bg-zinc-100 disabled:text-zinc-400"
                 />
+                {noHourMeter && (
+                  <p className="mt-1 text-xs text-zinc-500">Esta categoría no usa horómetro: se muestra N/A.</p>
+                )}
               </div>
 
               <div>

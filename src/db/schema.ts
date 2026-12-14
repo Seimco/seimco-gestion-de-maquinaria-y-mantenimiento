@@ -146,6 +146,17 @@ export const configuracionEmpresa = pgTable('configuracion_empresa', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// 8. CATEGORIAS: catálogo de categorías de equipo (administrado por Admin y Manager)
+export const categorias = pgTable('categorias', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  // Grupo para los filtros: 'VEHICULOS' | 'GRUAS' | 'GRUPOS_ELECTROGENOS'
+  groupKey: text('group_key').notNull(),
+  // false = el equipo no tiene horómetro (ej. semirremolque)
+  hasHourMeter: boolean('has_hour_meter').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 // Relaciones
 export const clientesRelations = relations(clientes, ({ many }) => ({
   equipos: many(equipos),

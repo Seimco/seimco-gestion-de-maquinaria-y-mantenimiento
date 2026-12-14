@@ -40,8 +40,12 @@ import {
 import { apiRequest } from '../lib/api.ts';
 import {
   AdminUser,
+  CATEGORY_GROUPS,
+  CATEGORY_GROUP_META,
+  CategoryGroup,
   ClientRecord,
   CompanySettings,
+  EquipmentCategory,
   EquipmentFull,
   InterventionRecord,
   MaintenanceHealth,
@@ -51,6 +55,8 @@ import {
   computeMaintenanceHealth,
   formatDateDisplay,
   formatHourMeter,
+  formatHoursOrNA,
+  formatRemainingHours,
 } from '../types.ts';
 import { AppFooter } from './AppFooter.tsx';
 import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
@@ -113,6 +119,7 @@ export function AdminDashboard({
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
   const [company, setCompany] = useState<CompanySettings | null>(null);
+  const [categories, setCategories] = useState<EquipmentCategory[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [bannerError, setBannerError] = useState('');
@@ -237,7 +244,11 @@ export function AdminDashboard({
     isActive: boolean;
     allowedClientIds: number[] | null;
   } | null>(null);
-  const [clientReport, setClientReport] = useState<{ clientId: number; selected: number[] } | null>(null);
+  const [clientReport, setClientReport] = useState<{
+    clientId: number;
+    selected: number[];
+    group?: CategoryGroup | 'ALL';
+  } | null>(null);
   const [clientReportBusy, setClientReportBusy] = useState(false);
   const [clientReportError, setClientReportError] = useState('');
   const [editUserBusy, setEditUserBusy] = useState(false);
@@ -275,11 +286,13 @@ export function AdminDashboard({
         clients: ClientRecord[];
         interventions: InterventionRecord[];
         company: CompanySettings | null;
+        categories?: EquipmentCategory[];
       }>('/api/admin/dashboard');
       setEquipment(data.equipment);
       setClients(data.clients);
       setInterventions(data.interventions);
       setCompany(data.company);
+      setCategories(data.categories || []);
       if (data.company) {
         setCompanyForm(data.company);
       }
@@ -444,7 +457,7 @@ export function AdminDashboard({
       if (clientFilter && item.clientId !== clientFilter) return false;
       if (statusFilter !== 'ALL' && item.operationalStatus !== statusFilter) return false;
       if (maintFilter !== 'ALL') {
-        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance);
+        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
         if (health.status !== maintFilter) return false;
       }
       if (!q) return true;
@@ -468,13 +481,13 @@ export function AdminDashboard({
     return equipment.filter((e) => {
       if (clientFilter && e.clientId !== clientFilter) return false;
       if (maintFilter !== 'ALL') {
-        const h = computeMaintenanceHealth(e.currentHourMeter, e.maintenance);
+        const h = computeMaintenanceHealth(e.currentHourMeter, e.maintenance, e.hasHourMeter !== false);
         if (h.status !== maintFilter) return false;
       }
       return true;
     }).sort((a, b) => {
-      const ha = computeMaintenanceHealth(a.currentHourMeter, a.maintenance);
-      const hb = computeMaintenanceHealth(b.currentHourMeter, b.maintenance);
+      const ha = computeMaintenanceHealth(a.currentHourMeter, a.maintenance, a.hasHourMeter !== false);
+      const hb = computeMaintenanceHealth(b.currentHourMeter, b.maintenance, b.hasHourMeter !== false);
       if (priority[ha.status] !== priority[hb.status]) {
         return priority[ha.status] - priority[hb.status];
       }
@@ -505,7 +518,7 @@ export function AdminDashboard({
     let vencidas = 0;
     for (const eq of equipment) {
       if (eq.operationalStatus === 'OPERATIVO') operativos++;
-      const h = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+      const h = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance, eq.hasHourMeter !== false);
       if (h.status === 'PROXIMO') proximasAVencer++;
       else if (h.status === 'VENCIDO') vencidas++;
     }
@@ -736,7 +749,13 @@ export function AdminDashboard({
     if (!clientReport) return;
     const client = clients.find((c) => c.id === clientReport.clientId);
     if (!client) return;
-    const chosen = sortedEquipment.filter((e) => clientReport.selected.includes(e.id));
+    const group = clientReport.group || 'ALL';
+    const chosen = sortedEquipment.filter(
+      (e) =>
+        e.clientId === clientReport.clientId &&
+        clientReport.selected.includes(e.id) &&
+        (group === 'ALL' || e.categoryGroup === group)
+    );
     if (chosen.length === 0) {
       setClientReportError('Seleccione al menos un equipo.');
       return;
@@ -760,6 +779,7 @@ export function AdminDashboard({
           serialNumber: e.serialNumber,
           manufactureYear: e.manufactureYear,
           currentHourMeter: e.currentHourMeter,
+          hasHourMeter: e.hasHourMeter !== false,
           operationalStatus: e.operationalStatus,
           photoUrl: e.photoUrl,
           maintenance: e.maintenance,
@@ -1531,10 +1551,7 @@ export function AdminDashboard({
                     <tbody className="divide-y divide-zinc-200 text-sm">
                       {filteredEquipment.map((item) => {
                         const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
-                        const maintHealth = computeMaintenanceHealth(
-                          item.currentHourMeter,
-                          item.maintenance
-                        );
+                        const maintHealth = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
                         const menuOpen = actionMenuKey === `eq-${item.id}`;
                         return (
                           <tr
@@ -1572,9 +1589,9 @@ export function AdminDashboard({
                                     {item.client?.name || ''}
                                   </div>
                                   <div className="text-xs font-mono text-zinc-700 sm:hidden mt-0.5">
-                                    {formatHourMeter(item.currentHourMeter)} h ·{' '}
+                                    {formatHoursOrNA(item.currentHourMeter, item.hasHourMeter !== false)} ·{' '}
                                     <span className={maintHealth.textClass}>
-                                      {maintHealth.status === 'VENCIDO'
+                                      {maintHealth.noHourMeter ? 'N/A' : maintHealth.status === 'VENCIDO'
                                         ? 'Mant. vencida'
                                         : maintHealth.status === 'PROXIMO'
                                           ? 'Mant. próxima'
@@ -1608,7 +1625,7 @@ export function AdminDashboard({
                                 title="Actualizar horómetro y estado rápido"
                               >
                                 <Gauge className="w-3.5 h-3.5 text-zinc-400" />
-                                {formatHourMeter(item.currentHourMeter)}
+                                {formatHoursOrNA(item.currentHourMeter, item.hasHourMeter !== false, '')}
                               </button>
                             </td>
                             <td className="py-3 px-3 text-xs whitespace-nowrap hidden sm:table-cell">
@@ -1617,12 +1634,12 @@ export function AdminDashboard({
                               </div>
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="font-mono font-semibold text-zinc-900 tabular-nums">
-                                  Próx: {formatHourMeter(item.maintenance?.nextMaintenanceHours)}
+                                  Próx: {formatHoursOrNA(item.maintenance?.nextMaintenanceHours, item.hasHourMeter !== false, '')}
                                 </span>
                                 <span
                                   className={`px-1.5 py-0.5 text-[11px] font-semibold rounded ${maintHealth.bgClass} ${maintHealth.textClass}`}
                                 >
-                                  {maintHealth.status === 'VENCIDO'
+                                  {maintHealth.noHourMeter ? 'N/A' : maintHealth.status === 'VENCIDO'
                                     ? 'Vencido'
                                     : maintHealth.status === 'PROXIMO'
                                       ? 'Próximo'
@@ -1736,10 +1753,7 @@ export function AdminDashboard({
                 <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 bg-zinc-50/50">
                   {filteredEquipment.map((item) => {
                     const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
-                    const maintHealth = computeMaintenanceHealth(
-                      item.currentHourMeter,
-                      item.maintenance
-                    );
+                    const maintHealth = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
                     return (
                       <article
                         key={item.id}
@@ -1793,10 +1807,10 @@ export function AdminDashboard({
                               title="Actualizar horómetro y estado rápido"
                             >
                               <Gauge className="w-3.5 h-3.5 text-zinc-400" />
-                              {formatHourMeter(item.currentHourMeter)} h
+                              {formatHoursOrNA(item.currentHourMeter, item.hasHourMeter !== false)}
                             </button>
                             <span className={`font-medium ${maintHealth.textClass}`}>
-                              {maintHealth.status === 'VENCIDO'
+                              {maintHealth.noHourMeter ? 'N/A' : maintHealth.status === 'VENCIDO'
                                 ? 'Mant. vencida'
                                 : maintHealth.status === 'PROXIMO'
                                   ? 'Mant. próxima'
@@ -1867,10 +1881,7 @@ export function AdminDashboard({
                 <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 bg-zinc-50/50">
                   {filteredEquipment.map((item) => {
                     const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
-                    const maintHealth = computeMaintenanceHealth(
-                      item.currentHourMeter,
-                      item.maintenance
-                    );
+                    const maintHealth = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
                     return (
                       <article
                         key={item.id}
@@ -1901,7 +1912,7 @@ export function AdminDashboard({
                             </div>
                             <div className="text-right shrink-0">
                               <div className="font-mono font-bold text-sm text-white tabular-nums">
-                                {formatHourMeter(item.currentHourMeter)} h
+                                {formatHoursOrNA(item.currentHourMeter, item.hasHourMeter !== false)}
                               </div>
                               <div className="text-[11px] font-medium text-zinc-200">
                                 {statusMeta.shortLabel}
@@ -2465,7 +2476,7 @@ export function AdminDashboard({
                       </tr>
                     )}
                     {maintenanceSortedEquipment.map((eq) => {
-                      const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance);
+                      const health = computeMaintenanceHealth(eq.currentHourMeter, eq.maintenance, eq.hasHourMeter !== false);
                       return (
                         <tr key={eq.id} className="hover:bg-zinc-50/80">
                           <td className="py-3 px-4 font-mono font-bold text-xs text-zinc-950 whitespace-nowrap">
@@ -2603,7 +2614,7 @@ export function AdminDashboard({
                     <ul className="divide-y divide-zinc-200">
                       {clientEquipment.map((item) => {
                         const statusMeta = OPERATIONAL_STATUS_META[item.operationalStatus];
-                        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance);
+                        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
                         return (
                           <li key={item.id}>
                             <button
@@ -2632,9 +2643,9 @@ export function AdminDashboard({
                                   {item.name}
                                 </span>
                                 <span className="block text-xs text-zinc-500">
-                                  {item.brand} {item.model} · {formatHourMeter(item.currentHourMeter)} h ·{' '}
+                                  {item.brand} {item.model} · {formatHoursOrNA(item.currentHourMeter, item.hasHourMeter !== false)} ·{' '}
                                   <span className={health.textClass}>
-                                    {health.status === 'VENCIDO'
+                                    {health.noHourMeter ? 'N/A' : health.status === 'VENCIDO'
                                       ? 'Mant. vencida'
                                       : health.status === 'PROXIMO'
                                         ? 'Mant. próxima'
@@ -3150,8 +3161,16 @@ export function AdminDashboard({
       {/* Client report: choose equipment */}
       {clientReport && (() => {
         const rc = clients.find((x) => x.id === clientReport.clientId);
-        const list = sortedEquipment.filter((e) => e.clientId === clientReport.clientId);
+        const clientList = sortedEquipment.filter((e) => e.clientId === clientReport.clientId);
+        const group = clientReport.group || 'ALL';
+        const list = group === 'ALL' ? clientList : clientList.filter((e) => e.categoryGroup === group);
         const allOn = list.length > 0 && list.every((e) => clientReport.selected.includes(e.id));
+        const selectedShown = list.filter((e) => clientReport.selected.includes(e.id)).length;
+        // Changing the category shows that category with all its equipment selected
+        const chooseGroup = (g: CategoryGroup | 'ALL') => {
+          const shown = g === 'ALL' ? clientList : clientList.filter((e) => e.categoryGroup === g);
+          setClientReport({ ...clientReport, group: g, selected: shown.map((e) => e.id) });
+        };
         const toggle = (id: number) =>
           setClientReport({
             ...clientReport,
@@ -3178,6 +3197,30 @@ export function AdminDashboard({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              <div className="px-5 py-2.5 border-b border-zinc-100">
+                <div className="text-[11px] font-semibold text-zinc-500 mb-1.5">CATEGORÍA</div>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por categoría">
+                  {(['ALL', ...CATEGORY_GROUPS] as const).map((g) => {
+                    const n = g === 'ALL' ? clientList.length : clientList.filter((e) => e.categoryGroup === g).length;
+                    const active = group === g;
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        disabled={n === 0}
+                        onClick={() => chooseGroup(g)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-full border transition-colors disabled:opacity-40 ${
+                          active
+                            ? 'bg-red-700 border-red-700 text-white'
+                            : 'bg-white border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {g === 'ALL' ? 'Todas' : CATEGORY_GROUP_META[g].label} ({n})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <label className="px-5 py-2.5 flex items-center gap-3 text-sm font-semibold text-zinc-900 border-b border-zinc-100 cursor-pointer">
                 <input
                   type="checkbox"
@@ -3187,7 +3230,7 @@ export function AdminDashboard({
                   }
                   className="w-4 h-4 accent-red-700"
                 />
-                Seleccionar todos ({clientReport.selected.length}/{list.length})
+                Seleccionar todos ({selectedShown}/{list.length})
               </label>
               <ul className="flex-1 overflow-y-auto divide-y divide-zinc-100">
                 {list.map((e) => (
@@ -3221,7 +3264,7 @@ export function AdminDashboard({
                   </button>
                   <button
                     type="button"
-                    disabled={clientReportBusy || clientReport.selected.length === 0}
+                    disabled={clientReportBusy || selectedShown === 0}
                     onClick={handleGenerateClientReport}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 disabled:opacity-50"
                   >
@@ -3439,6 +3482,9 @@ export function AdminDashboard({
         <EquipmentFormModal
           clients={clients}
           initialEquipment={editingEquipment}
+          categories={categories}
+          canManageCategories={canManage}
+          onCategoriesChange={setCategories}
           onClose={() => {
             setEquipmentModalOpen(false);
             setEditingEquipment(null);

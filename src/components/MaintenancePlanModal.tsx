@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { X } from 'lucide-react';
-import { EquipmentFull, computeMaintenanceHealth, formatHourMeter } from '../types.ts';
+import { EquipmentFull, computeMaintenanceHealth, formatHourMeter, formatHoursOrNA } from '../types.ts';
 
 interface MaintenancePlanModalProps {
   equipment: EquipmentFull;
@@ -72,7 +72,7 @@ export function MaintenancePlanModal({
               Configurar Mantención · {equipment.internalCode}
             </h2>
             <p className="text-xs text-zinc-600 mt-0.5">
-              {equipment.name} · Horómetro actual: {formatHourMeter(equipment.currentHourMeter)} hrs
+              {equipment.name} · Horómetro actual: {formatHoursOrNA(equipment.currentHourMeter, equipment.hasHourMeter !== false, ' hrs')}
             </p>
           </div>
           <button

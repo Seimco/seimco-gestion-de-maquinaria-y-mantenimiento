@@ -13,6 +13,41 @@ export type WorkType =
 
 export type MaintenanceHealth = 'VIGENTE' | 'PROXIMO' | 'VENCIDO';
 
+/** Groups used by the report and maintenance filters. */
+export type CategoryGroup = 'VEHICULOS' | 'GRUAS' | 'GRUPOS_ELECTROGENOS';
+
+export const CATEGORY_GROUP_META: Record<CategoryGroup, { label: string }> = {
+  VEHICULOS: { label: 'Vehículos' },
+  GRUAS: { label: 'Grúas' },
+  GRUPOS_ELECTROGENOS: { label: 'Grupos electrógenos' },
+};
+
+export const CATEGORY_GROUPS = Object.keys(CATEGORY_GROUP_META) as CategoryGroup[];
+
+/** Equipment category, managed by Admin and Manager. */
+export interface EquipmentCategory {
+  id: number;
+  name: string;
+  group: CategoryGroup;
+  /** false = the equipment has no hour meter (e.g. semitrailers): hours show as N/A. */
+  hasHourMeter: boolean;
+}
+
+/** Comparison key for category names: case, accents and spaces ignored. */
+export function categoryKey(name?: string | null): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Text shown for an hour value, or N/A when the equipment has no hour meter. */
+export function formatHoursOrNA(val: number | null | undefined, hasHourMeter = true, suffix = ' h'): string {
+  return hasHourMeter ? `${formatHourMeter(val)}${suffix}` : 'N/A';
+}
+
 export interface AdminUser {
   id: number;
   uid?: string;
@@ -86,6 +121,10 @@ export interface EquipmentFull {
   maintenance: MaintenancePlan | null;
   qrCode: QrCodeRecord | null;
   interventionsCount: number;
+  /** From the category catalogue (server side). */
+  categoryGroup?: CategoryGroup | null;
+  /** false when the category has no hour meter: hours show as N/A. Missing = true. */
+  hasHourMeter?: boolean;
 }
 
 export interface InterventionRecord {
@@ -139,6 +178,7 @@ export interface PublicEquipmentSheetData {
     currentHourMeter: number;
     operationalStatus: OperationalStatus;
     clientName: string;
+    hasHourMeter?: boolean;
   };
   maintenance: MaintenancePlan | null;
   interventions: InterventionRecord[];
@@ -221,15 +261,29 @@ export const WORK_TYPE_META: Record<
 
 export function computeMaintenanceHealth(
   currentHours: number,
-  plan: MaintenancePlan | null
+  plan: MaintenancePlan | null,
+  hasHourMeter = true
 ): {
   status: MaintenanceHealth;
   label: string;
   remainingHours: number;
+  /** true when the equipment has no hour meter: remaining hours are N/A (sorted last). */
+  noHourMeter?: boolean;
   textClass: string;
   bgClass: string;
   borderClass: string;
 } {
+  if (!hasHourMeter) {
+    return {
+      status: 'VIGENTE',
+      label: 'Sin horómetro',
+      remainingHours: Number.MAX_SAFE_INTEGER,
+      noHourMeter: true,
+      textClass: 'text-zinc-700',
+      bgClass: 'bg-zinc-100',
+      borderClass: 'border-zinc-300',
+    };
+  }
   if (!plan) {
     return {
       status: 'VIGENTE',
@@ -278,6 +332,17 @@ export function formatHourMeter(val: number | null | undefined): string {
   return new Intl.NumberFormat('es-CL', {
     maximumFractionDigits: 1,
   }).format(val);
+}
+
+/** Remaining hours to the next maintenance (next − current), or N/A without hour meter / plan. */
+export function formatRemainingHours(
+  health: { remainingHours: number; noHourMeter?: boolean },
+  hasPlan: boolean,
+  suffix = ' h'
+): string {
+  if (health.noHourMeter) return 'N/A';
+  if (!hasPlan) return 'Sin pauta';
+  return `${formatHourMeter(health.remainingHours)}${suffix}`;
 }
 
 export function formatDateDisplay(dateStr?: string | null): string {

@@ -53,9 +53,48 @@ await client.query('create index if not exists fotos_intervencion_intervention_i
 await client.query('create index if not exists fotos_intervencion_equipment_id_idx on public.fotos_intervencion (equipment_id)');
 await client.query('create index if not exists equipos_client_id_idx on public.equipos (client_id)');
 
+// Equipment category catalogue (Admin/Manager add and delete categories in the app)
+await client.query(`create table if not exists public.categorias (
+  id serial primary key,
+  name text not null unique,
+  group_key text not null,
+  has_hour_meter boolean not null default true,
+  created_at timestamp not null default now()
+)`);
+await client.query(`insert into public.categorias (name, group_key, has_hour_meter) values
+  ('Grúa horquilla', 'GRUAS', true),
+  ('Camión', 'VEHICULOS', true),
+  ('Camioneta', 'VEHICULOS', true),
+  ('Semirremolque', 'VEHICULOS', false),
+  ('Grupo electrógeno', 'GRUPOS_ELECTROGENOS', true)
+  on conflict (name) do nothing`);
+
+// Normalize the free-text categories typed before the catalogue existed (only the category text changes).
+// Agreed with the user on 2026-12-14: the generic "Vehículo" entries are all pickups/vans (Camioneta).
+const key = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const CATEGORY_MAP = {
+  'grua horquilla': 'Grúa horquilla',
+  'camion': 'Camión',
+  'camioneta': 'Camioneta',
+  'vehiculo': 'Camioneta',
+  'semirremolque': 'Semirremolque',
+  'grupo electrogeno': 'Grupo electrógeno',
+  'generador electrico': 'Grupo electrógeno',
+};
+const { rows: eqCats } = await client.query('select id, category from public.equipos');
+let normalized = 0;
+for (const r of eqCats) {
+  const target = CATEGORY_MAP[key(r.category)];
+  if (target && target !== r.category) {
+    await client.query('update public.equipos set category = $1 where id = $2', [target, r.id]);
+    normalized++;
+  }
+}
+console.log(`Categories normalized on ${normalized} equipment.`);
+
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',
-  'fotos_intervencion', 'codigos_qr', 'configuracion_empresa',
+  'fotos_intervencion', 'codigos_qr', 'configuracion_empresa', 'categorias',
 ];
 for (const t of tables) {
   await client.query(`alter table public."${t}" enable row level security`);

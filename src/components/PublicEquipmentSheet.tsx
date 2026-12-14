@@ -102,7 +102,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
   const { equipment, maintenance, interventions, company } = data;
   const opMeta =
     OPERATIONAL_STATUS_META[equipment.operationalStatus] || OPERATIONAL_STATUS_META.OPERATIVO;
-  const maintHealth = computeMaintenanceHealth(equipment.currentHourMeter, maintenance);
+  const maintHealth = computeMaintenanceHealth(equipment.currentHourMeter, maintenance, equipment.hasHourMeter !== false);
 
   async function handleDownloadHistoryPdf() {
     setDownloadingHistory(true);
@@ -117,6 +117,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
         serialNumber: equipment.serialNumber,
         manufactureYear: equipment.manufactureYear,
         currentHourMeter: equipment.currentHourMeter,
+        hasHourMeter: equipment.hasHourMeter !== false,
         operationalStatus: equipment.operationalStatus,
         photoUrl: equipment.photoUrl,
         interventions,
@@ -263,8 +264,8 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
                 <div className="text-right">
                   <div className="text-[11px] font-medium text-zinc-600">Horómetro Actual</div>
                   <div className="font-mono font-extrabold text-lg sm:text-xl text-zinc-950 tabular-nums">
-                    {formatHourMeter(equipment.currentHourMeter)}{' '}
-                    <span className="text-xs font-normal">h</span>
+                    {equipment.hasHourMeter === false ? 'N/A' : formatHourMeter(equipment.currentHourMeter)}{' '}
+                    {equipment.hasHourMeter !== false && <span className="text-xs font-normal">h</span>}
                   </div>
                 </div>
               </div>
@@ -295,7 +296,7 @@ export function PublicEquipmentSheet({ qrToken, onBackToAdmin }: PublicEquipment
               className={`px-2.5 py-1 text-xs font-semibold border rounded ${maintHealth.bgClass} ${maintHealth.textClass} ${maintHealth.borderClass}`}
             >
               {maintHealth.label}
-              {maintenance && (
+              {maintenance && !maintHealth.noHourMeter && (
                 <span className="font-mono tabular-nums ml-1.5">
                   (
                   {maintHealth.remainingHours > 0
