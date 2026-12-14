@@ -49,14 +49,17 @@ const MANAGER_MANUAL: Block[] = [
   { h: '4. Equipos y Flota' },
   {
     steps: [
-      'Para crear un equipo presiona "Nuevo equipo", completa cliente, código interno, nombre, marca y modelo, agrega una foto y guarda.',
-      'Usa el buscador y los filtros CLIENTES, ESTADO y MANTENCIÓN para encontrar equipos rápidamente.',
+      'Para crear un equipo presiona "Nuevo equipo", completa cliente, código interno, nombre, categoría, marca y modelo, agrega una foto y guarda.',
+      'Usa el buscador y los filtros CLIENTES, ESTADO y CATEGORÍA (Grúa horquilla, Camión, Camioneta, Semirremolque, Grupo electrógeno) para encontrar equipos rápidamente.',
       'Toca cualquier fila de la tabla para abrir la ficha del equipo.',
       'En el botón de tres puntos (...) de cada fila encontrarás: Registrar intervención, Código QR y etiqueta, Editar equipo y Eliminar equipo.',
     ],
   },
   {
     p: 'Dentro de la ficha verás la foto, los datos, el estado y la pauta de mantención, además de los botones "Registrar intervención", "Código QR" y "Pauta mantención", y el historial con su botón "Informe" para descargarlo.',
+  },
+  {
+    p: 'Categorías: en el formulario del equipo, el enlace "Administrar categorías" (solo Admin y Manager) permite agregar una categoría nueva, indicando su grupo (Vehículos, Grúas o Grupos electrógenos) y si usa horómetro, o eliminar una que ningún equipo use. Los equipos sin horómetro, como los semirremolques, muestran N/A en horómetro y horas restantes.',
   },
   { tip: 'La etiqueta QR se pega en el equipo: al escanearla cualquiera ve su ficha pública e historial.' },
 
@@ -69,7 +72,7 @@ const MANAGER_MANUAL: Block[] = [
     ],
   },
   {
-    p: 'Usa el buscador y los filtros CLIENTES y TIPO (Diagnóstico, Reparación, Preventiva, Inspección o Correctiva) para encontrar un trabajo. Toca una intervención para abrir el equipo. Con el botón de tres puntos (...) puedes abrir el "Informe", editar o eliminar la intervención.',
+    p: 'Usa el buscador y los filtros CLIENTES, EQUIPO, CATEGORÍA (Vehículos, Grúas, Grupos electrógenos), ESTADO y TIPO para encontrar un trabajo; se pueden combinar, por ejemplo las grúas de un cliente que estén fuera de servicio. Toca una intervención para abrir el equipo. Con el botón de tres puntos (...) puedes abrir el "Informe", editar o eliminar la intervención.',
   },
 
   { h: '6. Mantenciones' },
@@ -81,7 +84,7 @@ const MANAGER_MANUAL: Block[] = [
     ],
   },
   {
-    p: 'Los equipos aparecen ordenados por urgencia, con los vencidos primero. Con el filtro MANTENIMIENTO puedes ver solo los vencidos, próximos o vigentes. Si tienes acceso a varios clientes, también aparece el filtro CLIENTES.',
+    p: 'Los equipos aparecen ordenados por urgencia, con los vencidos primero. La tabla muestra el horómetro actual, el estado operativo y las horas restantes para la próxima mantención (próximo horómetro − horómetro actual). Los filtros EQUIPO, CATEGORÍA, ESTADO y MANTENIMIENTO se pueden combinar; si tienes acceso a varios clientes, también aparece el filtro CLIENTES.',
   },
   { p: 'Para ajustar el intervalo o la próxima mantención usa el botón "Mantención" de cada fila, o "Pauta mantención" en la ficha del equipo.' },
 
@@ -90,12 +93,12 @@ const MANAGER_MANUAL: Block[] = [
     steps: [
       'En Clientes presiona "Nuevo cliente" para agregar una empresa.',
       'Toca la tarjeta del cliente para ver sus datos y todos sus equipos. "Volver a clientes" te regresa al listado.',
-      'Presiona "Informe", marca los equipos que quieres incluir (o "Seleccionar todos") y luego "Ver informe".',
+      'Presiona "Informe", elige una CATEGORÍA si quieres (Todas, Vehículos, Grúas o Grupos electrógenos), marca los equipos que quieres incluir (o "Seleccionar todos") y luego "Ver informe".',
       'Revisa la vista previa y presiona "Descargar".',
     ],
   },
   {
-    p: 'El informe incluye los datos del cliente, un resumen de los equipos y, por cada equipo, su ficha, plan de mantención e historial de intervenciones.',
+    p: 'El informe incluye los datos del cliente, un resumen de los equipos (código, equipo, horómetro, estado operativo en color, horas restantes e intervenciones) y, por cada equipo, su ficha, plan de mantención e historial de intervenciones.',
   },
 
   { h: '8. Usuarios' },
@@ -178,7 +181,7 @@ const CLIENT_MANUAL: Block[] = [
   { h: '4. Equipos y Flota' },
   {
     steps: [
-      'Usa el buscador y los filtros ESTADO y MANTENCIÓN para encontrar un equipo.',
+      'Usa el buscador y los filtros ESTADO y CATEGORÍA para encontrar un equipo.',
       'Toca cualquier fila para abrir la ficha del equipo.',
     ],
   },
@@ -189,7 +192,7 @@ const CLIENT_MANUAL: Block[] = [
 
   { h: '5. Intervenciones' },
   {
-    p: 'Aquí aparece cada trabajo realizado por SEIMCO en tus equipos, con fecha, folio, horómetro, tipo de trabajo y resultado. Usa el buscador y el filtro TIPO (Diagnóstico, Reparación, Preventiva, Inspección o Correctiva) para encontrar un trabajo.',
+    p: 'Aquí aparece cada trabajo realizado por SEIMCO en tus equipos, con fecha, folio, horómetro, tipo de trabajo y resultado. Usa el buscador y los filtros EQUIPO, CATEGORÍA, ESTADO y TIPO, que se pueden combinar, para encontrar un trabajo.',
   },
   {
     p: 'Toca una intervención para abrir el equipo. Con el botón de tres puntos (...) abres el "Informe" de servicio de ese trabajo.',
@@ -204,7 +207,7 @@ const CLIENT_MANUAL: Block[] = [
     ],
   },
   {
-    p: 'Los equipos aparecen ordenados por urgencia, con los vencidos primero. Con el filtro MANTENIMIENTO puedes ver solo los vencidos, próximos o vigentes.',
+    p: 'Los equipos aparecen ordenados por urgencia, con los vencidos primero, con su estado operativo y las horas restantes para la próxima mantención. Los filtros EQUIPO, CATEGORÍA, ESTADO y MANTENIMIENTO se pueden combinar.',
   },
   { tip: 'Si un equipo aparece con mantención próxima o vencida, coordina la visita con SEIMCO.' },
 
