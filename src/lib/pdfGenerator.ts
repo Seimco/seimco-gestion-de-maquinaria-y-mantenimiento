@@ -1,4 +1,4 @@
-import { GState, jsPDF } from 'jspdf';
+import { jsPDF } from 'jspdf';
 import { showPdfPreview } from './pdfPreview.ts';
 import {
   ClientRecord,
@@ -53,39 +53,9 @@ export async function loadImageAsJpegDataUrl(
   }
 }
 
-/** Large, faint SEIMCO emblem centred on the page (drawn before the page content, so it stays behind it). */
-function drawWatermark(doc: jsPDF, companyName: string) {
-  const pw = doc.internal.pageSize.getWidth();
-  const ph = doc.internal.pageSize.getHeight();
-  const w = 140;
-  const h = 44;
-  const x = (pw - w) / 2;
-  const y = (ph - h) / 2;
-  doc.saveGraphicsState();
-  doc.setGState(new GState({ opacity: 0.07 }));
-  doc.setFillColor(185, 28, 28);
-  doc.roundedRect(x, y, w, h, h / 2, h / 2, 'F');
-  doc.restoreGraphicsState();
-  doc.saveGraphicsState();
-  doc.setGState(new GState({ opacity: 0.12 }));
-  doc.setTextColor(185, 28, 28);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(54);
-  doc.text((companyName || 'SEIMCO').toUpperCase(), pw / 2, y + h / 2 + 7, { align: 'center' });
-  doc.restoreGraphicsState();
-  doc.setTextColor(24, 24, 27);
-}
-
-/** A4 report with the watermark on every page. */
-export function createReportDoc(companyName?: string | null): jsPDF {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const name = companyName || 'SEIMCO';
-  drawWatermark(doc, name);
-  (doc.internal as unknown as { events: { subscribe: (e: string, fn: () => void) => void } }).events.subscribe(
-    'addPage',
-    () => drawWatermark(doc, name)
-  );
-  return doc;
+/** A4 portrait report document (no watermark). */
+export function createReportDoc(_companyName?: string | null): jsPDF {
+  return new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 }
 
 export function drawSeimcoLogo(doc: jsPDF, x: number, y: number, companyName: string) {

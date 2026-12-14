@@ -125,7 +125,7 @@ const MANAGER_MANUAL: Block[] = [
 
   { h: '10. Informes' },
   {
-    p: 'Todos los informes se abren con el botón "Informe" y se muestran primero en una vista previa. Al presionar "Descargar" eliges el formato: PDF (listo para enviar o imprimir) o Word (editable). El PDF lleva el logo de SEIMCO como marca de agua y el número de página al pie.',
+    p: 'Todos los informes se abren con el botón "Informe" y se muestran primero en una vista previa. Al presionar "Descargar" eliges el formato: PDF (listo para enviar o imprimir) o Word (editable). El PDF lleva el logo de SEIMCO en el encabezado y el número de página al pie.',
   },
   { tip: 'Los usuarios con perfil Cliente solo pueden descargar los informes en PDF.' },
 
