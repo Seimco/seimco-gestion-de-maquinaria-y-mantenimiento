@@ -646,6 +646,16 @@ export async function createCategory(data: { name: string; group: CategoryGroup;
   return toCategory(row);
 }
 
+/** Changes a category's filter group and/or hour meter flag (the name stays, so equipment keeps it). */
+export async function updateCategory(id: number, data: { group?: CategoryGroup; hasHourMeter?: boolean }) {
+  const set: Partial<typeof categorias.$inferInsert> = {};
+  if (data.group) set.groupKey = data.group;
+  if (typeof data.hasHourMeter === 'boolean') set.hasHourMeter = data.hasHourMeter;
+  if (Object.keys(set).length === 0) return null;
+  const [row] = await db.update(categorias).set(set).where(eq(categorias.id, id)).returning();
+  return row ? toCategory(row) : null;
+}
+
 /** Deletes a category unless some equipment still uses it (equipment data is never changed here). */
 export async function deleteCategory(id: number) {
   const [row] = await db.select().from(categorias).where(eq(categorias.id, id)).limit(1);

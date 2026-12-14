@@ -3579,7 +3579,11 @@ export function AdminDashboard({
           initialEquipment={editingEquipment}
           categories={categories}
           canManageCategories={canManage}
-          onCategoriesChange={setCategories}
+          onCategoriesChange={(list) => {
+            setCategories(list);
+            // Group and hour meter of each equipment come from the catalogue: refresh them
+            loadDashboard();
+          }}
           onClose={() => {
             setEquipmentModalOpen(false);
             setEditingEquipment(null);

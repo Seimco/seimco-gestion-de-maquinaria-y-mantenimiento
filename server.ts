@@ -7,6 +7,7 @@ import {
   claimFirstLocalAdmin,
   createAdminUser,
   createCategory,
+  updateCategory,
   createClient,
   createEquipmentWithPlanAndQr,
   createIntervention,
@@ -742,6 +743,23 @@ app.post('/api/admin/categories', requireAdminAuth, requireAdminRole, async (req
     return res.status(201).json(created);
   } catch (error: any) {
     return res.status(error.status || 500).json({ error: error.message || 'Error al crear la categoría.' });
+  }
+});
+
+app.patch('/api/admin/categories/:id', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (body.group !== undefined && !CATEGORY_GROUPS.includes(body.group)) {
+      return res.status(400).json({ error: 'Grupo no válido.' });
+    }
+    const updated = await updateCategory(Number(req.params.id), {
+      group: body.group as CategoryGroup | undefined,
+      hasHourMeter: typeof body.hasHourMeter === 'boolean' ? body.hasHourMeter : undefined,
+    });
+    if (!updated) return res.status(404).json({ error: 'Categoría no encontrada.' });
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al modificar la categoría.' });
   }
 });
 

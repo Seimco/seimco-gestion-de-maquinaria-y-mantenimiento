@@ -59,6 +59,22 @@ function CategoryManager({
     }
   }
 
+  async function update(cat: EquipmentCategory, change: { group?: CategoryGroup; hasHourMeter?: boolean }) {
+    setBusy(true);
+    setMsg('');
+    try {
+      const updated = await apiRequest<EquipmentCategory>(`/api/admin/categories/${cat.id}`, {
+        method: 'PATCH',
+        body: change,
+      });
+      onChange(categories.map((c) => (c.id === cat.id ? updated : c)));
+    } catch (err: any) {
+      setMsg(err.message || 'No se pudo modificar la categoría.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(cat: EquipmentCategory) {
     if (!window.confirm(`¿Eliminar la categoría "${cat.name}"?`)) return;
     setBusy(true);
@@ -78,12 +94,33 @@ function CategoryManager({
       <ul className="divide-y divide-zinc-200">
         {categories.map((c) => (
           <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-1">
               <p className="text-sm text-zinc-900 truncate">{c.name}</p>
-              <p className="text-xs text-zinc-500">
-                {CATEGORY_GROUP_META[c.group].label}
-                {c.hasHourMeter ? '' : ' · sin horómetro'}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <select
+                  value={c.group}
+                  disabled={busy}
+                  onChange={(e) => update(c, { group: e.target.value as CategoryGroup })}
+                  className="text-xs text-zinc-700 bg-white border border-zinc-300 rounded-md px-1.5 py-1 focus:outline-none focus:border-red-600"
+                  aria-label={`Grupo de ${c.name}`}
+                >
+                  {CATEGORY_GROUPS.map((g) => (
+                    <option key={g} value={g}>
+                      {CATEGORY_GROUP_META[g].label}
+                    </option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-1.5 text-xs text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={c.hasHourMeter}
+                    disabled={busy}
+                    onChange={(e) => update(c, { hasHourMeter: e.target.checked })}
+                    className="accent-red-700"
+                  />
+                  Usa horómetro
+                </label>
+              </div>
             </div>
             <button
               type="button"
