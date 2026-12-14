@@ -56,7 +56,7 @@ import {
   formatDateDisplay,
   formatHourMeter,
   formatHoursOrNA,
-  formatRemainingHours,
+  categoryKey,
 } from '../types.ts';
 import { AppFooter } from './AppFooter.tsx';
 import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
@@ -141,6 +141,8 @@ export function AdminDashboard({
   // Interventions and Maintenance tabs: equipment and category group (Vehículos / Grúas / Grupos electrógenos)
   const [equipFilter, setEquipFilter] = useState<number>(0);
   const [groupFilter, setGroupFilter] = useState<CategoryGroup | 'ALL'>('ALL');
+  // Equipos y Flota: one specific category from the catalogue ('' = all)
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
 
   // Modals & Drawers
   const [equipmentModalOpen, setEquipmentModalOpen] = useState(false);
@@ -459,10 +461,7 @@ export function AdminDashboard({
     return sortedEquipment.filter((item) => {
       if (clientFilter && item.clientId !== clientFilter) return false;
       if (statusFilter !== 'ALL' && item.operationalStatus !== statusFilter) return false;
-      if (maintFilter !== 'ALL') {
-        const health = computeMaintenanceHealth(item.currentHourMeter, item.maintenance, item.hasHourMeter !== false);
-        if (health.status !== maintFilter) return false;
-      }
+      if (categoryFilter && categoryKey(item.category) !== categoryFilter) return false;
       if (!q) return true;
       return (
         item.internalCode.toLowerCase().includes(q) ||
@@ -473,7 +472,7 @@ export function AdminDashboard({
         (item.client?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [sortedEquipment, searchQuery, clientFilter, statusFilter, maintFilter]);
+  }, [sortedEquipment, searchQuery, clientFilter, statusFilter, categoryFilter]);
 
   const maintenanceSortedEquipment = useMemo(() => {
     const priority: Record<MaintenanceHealth, number> = {
@@ -1518,14 +1517,17 @@ export function AdminDashboard({
                   </select>
 
                   <select
-                    value={maintFilter}
-                    onChange={(e) => setMaintFilter(e.target.value)}
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
                     className={`${FILTER_SELECT} col-span-2`}
+                    aria-label="Filtrar por categoría"
                   >
-                    <option value="ALL">MANTENCIÓN</option>
-                    <option value="VENCIDO">Mant. vencida</option>
-                    <option value="PROXIMO">Mant. próxima</option>
-                    <option value="VIGENTE">Mant. vigente</option>
+                    <option value="">CATEGORÍA</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={categoryKey(c.name)}>
+                        {c.name}
+                      </option>
+                    ))}
                   </select>
 
                   <div
@@ -1602,7 +1604,7 @@ export function AdminDashboard({
                       setSearchQuery('');
                       setClientFilter(0);
                       setStatusFilter('ALL');
-                      setMaintFilter('ALL');
+                      setCategoryFilter('');
                     }}
                     className="px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 rounded-lg"
                   >
