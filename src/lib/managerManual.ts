@@ -59,7 +59,7 @@ const MANAGER_MANUAL: Block[] = [
     p: 'Dentro de la ficha verás la foto, los datos, el estado y la pauta de mantención, además de los botones "Registrar intervención", "Código QR" y "Pauta mantención", y el historial con su botón "Informe" para descargarlo.',
   },
   {
-    p: 'Categorías: en el formulario del equipo, el enlace "Administrar categorías" (solo Admin y Manager) permite agregar una categoría nueva, indicando su grupo (Vehículos, Grúas o Grupos electrógenos) y si usa horómetro, cambiar el grupo o el horómetro de una existente, o eliminar una que ningún equipo use. Los equipos sin horómetro, como los semirremolques, muestran N/A en horómetro y horas restantes.',
+    p: 'Categorías: en el formulario del equipo, el enlace "Administrar categorías" (solo Admin y Manager) permite agregar una categoría nueva, indicando su grupo (Vehículos, Grúas o Grupos electrógenos) y si usa horómetro, cambiar el grupo o el horómetro de una existente, o eliminar una que ningún equipo use. En la sección GRUPOS del mismo panel puedes crear, renombrar o eliminar grupos (un grupo solo se elimina si ninguna categoría pertenece a él). Los equipos sin horómetro, como los semirremolques, muestran N/A en horómetro y horas restantes.',
   },
   { tip: 'La etiqueta QR se pega en el equipo: al escanearla cualquiera ve su ficha pública e historial.' },
 

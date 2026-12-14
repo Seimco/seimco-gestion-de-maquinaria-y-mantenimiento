@@ -8,9 +8,10 @@ import {
   publicEquipmentPhoto,
 } from '../lib/photoLinks.ts';
 import { db } from './index.ts';
-import { CATEGORY_GROUPS, CategoryGroup, EquipmentCategory, categoryKey } from '../types.ts';
+import { CategoryGroup, EquipmentCategory, EquipmentCategoryGroup, categoryKey } from '../types.ts';
 import {
   categorias,
+  gruposCategoria,
   clientes,
   codigosQr,
   configuracionEmpresa,
@@ -601,6 +602,61 @@ export async function deleteClient(id: number) {
   }
 }
 
+// ---------- Category groups ----------
+
+const DEFAULT_GROUPS: EquipmentCategoryGroup[] = [
+  { key: 'VEHICULOS', name: 'Vehículos' },
+  { key: 'GRUAS', name: 'Grúas' },
+  { key: 'GRUPOS_ELECTROGENOS', name: 'Grupos electrógenos' },
+];
+
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+export async function listCategoryGroups(): Promise<EquipmentCategoryGroup[]> {
+  let rows = await db.select().from(gruposCategoria).orderBy(gruposCategoria.id);
+  if (rows.length === 0) {
+    await db.insert(gruposCategoria).values(DEFAULT_GROUPS).onConflictDoNothing();
+    rows = await db.select().from(gruposCategoria).orderBy(gruposCategoria.id);
+  }
+  return rows.map((r) => ({ key: r.key, name: r.name }));
+}
+
+const cleanName = (name: string) => name.replace(/\s+/g, ' ').trim();
+
+export async function createCategoryGroup(rawName: string): Promise<EquipmentCategoryGroup> {
+  const name = cleanName(rawName);
+  const groups = await listCategoryGroups();
+  if (groups.some((g) => categoryKey(g.name) === categoryKey(name))) {
+    throw httpError(409, 'Ya existe un grupo con ese nombre.');
+  }
+  const key = `G${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const [row] = await db.insert(gruposCategoria).values({ key, name }).returning();
+  return { key: row.key, name: row.name };
+}
+
+/** Renames a group (its key stays, so categories keep pointing to it). */
+export async function renameCategoryGroup(key: string, rawName: string): Promise<EquipmentCategoryGroup | null> {
+  const name = cleanName(rawName);
+  const groups = await listCategoryGroups();
+  if (groups.some((g) => g.key !== key && categoryKey(g.name) === categoryKey(name))) {
+    throw httpError(409, 'Ya existe un grupo con ese nombre.');
+  }
+  const [row] = await db.update(gruposCategoria).set({ name }).where(eq(gruposCategoria.key, key)).returning();
+  return row ? { key: row.key, name: row.name } : null;
+}
+
+/** Deletes a group unless some category still belongs to it. */
+export async function deleteCategoryGroup(key: string) {
+  const used = await db.select({ id: categorias.id }).from(categorias).where(eq(categorias.groupKey, key));
+  if (used.length > 0) return { deleted: false, inUse: used.length };
+  await db.delete(gruposCategoria).where(eq(gruposCategoria.key, key));
+  return { deleted: true, inUse: 0 };
+}
+
+export async function categoryGroupExists(key: string): Promise<boolean> {
+  return (await listCategoryGroups()).some((g) => g.key === key);
+}
+
 // ---------- Equipment categories ----------
 
 /** Default catalogue, created when the table is empty. */
@@ -616,7 +672,7 @@ function toCategory(row: typeof categorias.$inferSelect): EquipmentCategory {
   return {
     id: row.id,
     name: row.name,
-    group: (CATEGORY_GROUPS.includes(row.groupKey as CategoryGroup) ? row.groupKey : 'VEHICULOS') as CategoryGroup,
+    group: row.groupKey,
     hasHourMeter: row.hasHourMeter,
   };
 }
@@ -637,7 +693,7 @@ export async function createCategory(data: { name: string; group: CategoryGroup;
   const name = data.name.replace(/\s+/g, ' ').trim();
   const existing = await listCategories();
   if (existing.some((c) => categoryKey(c.name) === categoryKey(name))) {
-    throw Object.assign(new Error('Ya existe una categoría con ese nombre.'), { status: 409 });
+    throw httpError(409, 'Ya existe una categoría con ese nombre.');
   }
   const [row] = await db
     .insert(categorias)

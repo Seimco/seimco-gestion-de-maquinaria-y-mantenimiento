@@ -53,6 +53,17 @@ await client.query('create index if not exists fotos_intervencion_intervention_i
 await client.query('create index if not exists fotos_intervencion_equipment_id_idx on public.fotos_intervencion (equipment_id)');
 await client.query('create index if not exists equipos_client_id_idx on public.equipos (client_id)');
 
+// Category groups (filters), managed by Admin/Manager
+await client.query(`create table if not exists public.grupos_categoria (
+  id serial primary key,
+  key text not null unique,
+  name text not null unique,
+  created_at timestamp not null default now()
+)`);
+await client.query(`insert into public.grupos_categoria (key, name) values
+  ('VEHICULOS', 'Vehículos'), ('GRUAS', 'Grúas'), ('GRUPOS_ELECTROGENOS', 'Grupos electrógenos')
+  on conflict do nothing`);
+
 // Equipment category catalogue (Admin/Manager add and delete categories in the app)
 await client.query(`create table if not exists public.categorias (
   id serial primary key,
@@ -94,7 +105,7 @@ console.log(`Categories normalized on ${normalized} equipment.`);
 
 const tables = [
   'usuarios', 'clientes', 'equipos', 'mantenciones', 'intervenciones',
-  'fotos_intervencion', 'codigos_qr', 'configuracion_empresa', 'categorias',
+  'fotos_intervencion', 'codigos_qr', 'configuracion_empresa', 'categorias', 'grupos_categoria',
 ];
 for (const t of tables) {
   await client.query(`alter table public."${t}" enable row level security`);

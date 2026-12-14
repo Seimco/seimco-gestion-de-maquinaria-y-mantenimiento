@@ -7,6 +7,11 @@ import {
   claimFirstLocalAdmin,
   createAdminUser,
   createCategory,
+  createCategoryGroup,
+  categoryGroupExists,
+  deleteCategoryGroup,
+  listCategoryGroups,
+  renameCategoryGroup,
   updateCategory,
   createClient,
   createEquipmentWithPlanAndQr,
@@ -44,7 +49,6 @@ import {
 } from './src/db/repository.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
 import { decodeDataUrl, md5, verifyEquipmentPhoto, verifyInterventionPhoto } from './src/lib/photoLinks.ts';
-import { CATEGORY_GROUPS, CategoryGroup } from './src/types.ts';
 import {
   AuthRequest,
   canSeeClient,
@@ -281,12 +285,13 @@ app.get('/api/auth/me', requireAdminAuth, (req: AuthRequest, res) => {
 // ---------- Protected Admin Dashboard & Master Data ----------
 app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) => {
   try {
-    const [equipmentList, clientsList, recentInterventions, companySettings, categories] = await Promise.all([
+    const [equipmentList, clientsList, recentInterventions, companySettings, categories, categoryGroups] = await Promise.all([
       getAllEquipmentFull(),
       listClients(),
       listRecentInterventions(),
       getCompanySettings(),
       listCategories(),
+      listCategoryGroups(),
     ]);
     const scope = clientScope(req);
     const visibleEquipment = scope ? equipmentList.filter((e) => scope.has(e.clientId)) : equipmentList;
@@ -297,6 +302,7 @@ app.get('/api/admin/dashboard', requireAdminAuth, async (req: AuthRequest, res) 
       interventions: scope ? recentInterventions.filter((i) => visibleIds.has(i.equipmentId)) : recentInterventions,
       company: companySettings,
       categories,
+      categoryGroups,
     });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al cargar panel administrativo.' });
@@ -716,6 +722,53 @@ app.put('/api/admin/settings', requireAdminAuth, requireAdminRole, async (req, r
   }
 });
 
+// ---------- Category groups (read: everyone; add/rename/delete: Admin and Manager) ----------
+const validGroupName = (v: unknown) => (typeof v === 'string' && v.trim() && v.trim().length <= 60 ? v.trim() : '');
+
+app.get('/api/admin/category-groups', requireAdminAuth, async (_req, res) => {
+  try {
+    return res.json(await listCategoryGroups());
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al cargar grupos.' });
+  }
+});
+
+app.post('/api/admin/category-groups', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const name = validGroupName(req.body?.name);
+    if (!name) return res.status(400).json({ error: 'Escriba un nombre de grupo (máx. 60 caracteres).' });
+    return res.status(201).json(await createCategoryGroup(name));
+  } catch (error: any) {
+    return res.status(error.status || 500).json({ error: error.message || 'Error al crear el grupo.' });
+  }
+});
+
+app.patch('/api/admin/category-groups/:key', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const name = validGroupName(req.body?.name);
+    if (!name) return res.status(400).json({ error: 'Escriba un nombre de grupo (máx. 60 caracteres).' });
+    const updated = await renameCategoryGroup(req.params.key, name);
+    if (!updated) return res.status(404).json({ error: 'Grupo no encontrado.' });
+    return res.json(updated);
+  } catch (error: any) {
+    return res.status(error.status || 500).json({ error: error.message || 'Error al renombrar el grupo.' });
+  }
+});
+
+app.delete('/api/admin/category-groups/:key', requireAdminAuth, requireAdminRole, async (req, res) => {
+  try {
+    const result = await deleteCategoryGroup(req.params.key);
+    if (result.inUse > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar: ${result.inUse} categoría(s) pertenecen a este grupo. Cámbielas de grupo primero.`,
+      });
+    }
+    return res.json({ success: true });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al eliminar el grupo.' });
+  }
+});
+
 // ---------- Equipment categories (read: everyone; add/delete: Admin and Manager) ----------
 app.get('/api/admin/categories', requireAdminAuth, async (_req, res) => {
   try {
@@ -732,12 +785,12 @@ app.post('/api/admin/categories', requireAdminAuth, requireAdminRole, async (req
     if (!name || name.length > 60) {
       return res.status(400).json({ error: 'Escriba un nombre de categoría (máx. 60 caracteres).' });
     }
-    if (!CATEGORY_GROUPS.includes(body.group)) {
+    if (typeof body.group !== 'string' || !(await categoryGroupExists(body.group))) {
       return res.status(400).json({ error: 'Elija el grupo de la categoría.' });
     }
     const created = await createCategory({
       name,
-      group: body.group as CategoryGroup,
+      group: body.group,
       hasHourMeter: body.hasHourMeter !== false,
     });
     return res.status(201).json(created);
@@ -749,11 +802,11 @@ app.post('/api/admin/categories', requireAdminAuth, requireAdminRole, async (req
 app.patch('/api/admin/categories/:id', requireAdminAuth, requireAdminRole, async (req, res) => {
   try {
     const body = req.body || {};
-    if (body.group !== undefined && !CATEGORY_GROUPS.includes(body.group)) {
+    if (body.group !== undefined && (typeof body.group !== 'string' || !(await categoryGroupExists(body.group)))) {
       return res.status(400).json({ error: 'Grupo no válido.' });
     }
     const updated = await updateCategory(Number(req.params.id), {
-      group: body.group as CategoryGroup | undefined,
+      group: body.group as string | undefined,
       hasHourMeter: typeof body.hasHourMeter === 'boolean' ? body.hasHourMeter : undefined,
     });
     if (!updated) return res.status(404).json({ error: 'Categoría no encontrada.' });

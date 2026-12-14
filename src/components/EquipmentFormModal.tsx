@@ -1,9 +1,8 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { ImagePlus, Trash2, X } from 'lucide-react';
 import {
-  CATEGORY_GROUPS,
-  CATEGORY_GROUP_META,
   CategoryGroup,
+  EquipmentCategoryGroup,
   ClientRecord,
   EquipmentCategory,
   EquipmentFull,
@@ -16,6 +15,8 @@ interface EquipmentFormModalProps {
   clients: ClientRecord[];
   initialEquipment: EquipmentFull | null;
   categories: EquipmentCategory[];
+  categoryGroups: EquipmentCategoryGroup[];
+  onCategoryGroupsChange: (list: EquipmentCategoryGroup[]) => void;
   /** Admin and Manager may add and delete categories. */
   canManageCategories: boolean;
   onCategoriesChange: (list: EquipmentCategory[]) => void;
@@ -27,15 +28,139 @@ const FIELD =
   'w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600';
 
 /** Inline catalogue editor: add a category (name, filter group, hour meter) or delete an unused one. */
-function CategoryManager({
-  categories,
+/** Groups editor: rename (saved when leaving the field), add, or delete a group no category uses. */
+function GroupManager({
+  groups,
   onChange,
 }: {
+  groups: EquipmentCategoryGroup[];
+  onChange: (list: EquipmentCategoryGroup[]) => void;
+}) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [newName, setNewName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function run(fn: () => Promise<void>, fallback: string) {
+    setBusy(true);
+    setMsg('');
+    try {
+      await fn();
+    } catch (err: any) {
+      setMsg(err.message || fallback);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const clearDraft = (key: string) =>
+    setDrafts((d) => {
+      const { [key]: _omit, ...rest } = d;
+      return rest;
+    });
+
+  async function rename(g: EquipmentCategoryGroup) {
+    const name = (drafts[g.key] ?? g.name).trim();
+    if (!name || name === g.name) {
+      clearDraft(g.key);
+      return;
+    }
+    await run(async () => {
+      const updated = await apiRequest<EquipmentCategoryGroup>(`/api/admin/category-groups/${g.key}`, {
+        method: 'PATCH',
+        body: { name },
+      });
+      onChange(groups.map((x) => (x.key === g.key ? updated : x)));
+    }, 'No se pudo renombrar el grupo.');
+    clearDraft(g.key);
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold text-zinc-600">GRUPOS (para filtros e informes)</p>
+      <ul className="space-y-1.5">
+        {groups.map((g) => (
+          <li key={g.key} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={drafts[g.key] ?? g.name}
+              maxLength={60}
+              disabled={busy}
+              onChange={(e) => setDrafts((d) => ({ ...d, [g.key]: e.target.value }))}
+              onBlur={() => rename(g)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              className={FIELD}
+              aria-label={`Nombre del grupo ${g.name}`}
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm(`¿Eliminar el grupo "${g.name}"?`)) return;
+                run(async () => {
+                  await apiRequest(`/api/admin/category-groups/${g.key}`, { method: 'DELETE' });
+                  onChange(groups.filter((x) => x.key !== g.key));
+                }, 'No se pudo eliminar el grupo.');
+              }}
+              className="p-1.5 text-zinc-500 hover:text-red-700 hover:bg-red-50 rounded-md disabled:opacity-50 shrink-0"
+              title="Eliminar grupo"
+              aria-label={`Eliminar grupo ${g.name}`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="Nuevo grupo"
+          maxLength={60}
+          className={FIELD}
+        />
+        <button
+          type="button"
+          disabled={busy || !newName.trim()}
+          onClick={() =>
+            run(async () => {
+              const created = await apiRequest<EquipmentCategoryGroup>('/api/admin/category-groups', {
+                method: 'POST',
+                body: { name: newName.trim() },
+              });
+              onChange([...groups, created]);
+              setNewName('');
+            }, 'No se pudo crear el grupo.')
+          }
+          className="px-3 py-2 text-sm font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg disabled:opacity-50 shrink-0"
+        >
+          Agregar
+        </button>
+      </div>
+      {msg && <p className="text-xs text-red-700">{msg}</p>}
+    </div>
+  );
+}
+
+function CategoryManager({
+  categories,
+  groups,
+  onChange,
+  onGroupsChange,
+}: {
   categories: EquipmentCategory[];
+  groups: EquipmentCategoryGroup[];
   onChange: (list: EquipmentCategory[]) => void;
+  onGroupsChange: (list: EquipmentCategoryGroup[]) => void;
 }) {
   const [newName, setNewName] = useState('');
-  const [newGroup, setNewGroup] = useState<CategoryGroup>('VEHICULOS');
+  const [newGroup, setNewGroup] = useState<CategoryGroup>(groups[0]?.key || '');
   const [newHasHours, setNewHasHours] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -104,9 +229,10 @@ function CategoryManager({
                   className="text-xs text-zinc-700 bg-white border border-zinc-300 rounded-md px-1.5 py-1 focus:outline-none focus:border-red-600"
                   aria-label={`Grupo de ${c.name}`}
                 >
-                  {CATEGORY_GROUPS.map((g) => (
-                    <option key={g} value={g}>
-                      {CATEGORY_GROUP_META[g].label}
+                  {!groups.some((g) => g.key === c.group) && <option value={c.group}>—</option>}
+                  {groups.map((g) => (
+                    <option key={g.key} value={g.key}>
+                      {g.name}
                     </option>
                   ))}
                 </select>
@@ -145,9 +271,9 @@ function CategoryManager({
           className={FIELD}
         />
         <select value={newGroup} onChange={(e) => setNewGroup(e.target.value as CategoryGroup)} className={FIELD}>
-          {CATEGORY_GROUPS.map((g) => (
-            <option key={g} value={g}>
-              Grupo: {CATEGORY_GROUP_META[g].label}
+          {groups.map((g) => (
+            <option key={g.key} value={g.key}>
+              Grupo: {g.name}
             </option>
           ))}
         </select>
@@ -162,7 +288,7 @@ function CategoryManager({
         </label>
         <button
           type="button"
-          disabled={busy || !newName.trim()}
+          disabled={busy || !newName.trim() || !groups.some((g) => g.key === newGroup)}
           onClick={add}
           className="px-3 py-2 text-sm font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg disabled:opacity-50"
         >
@@ -170,6 +296,15 @@ function CategoryManager({
         </button>
       </div>
       {msg && <p className="text-xs text-red-700">{msg}</p>}
+      <div className="pt-3 border-t border-zinc-200">
+        <GroupManager
+          groups={groups}
+          onChange={(list) => {
+            onGroupsChange(list);
+            if (!list.some((g) => g.key === newGroup)) setNewGroup(list[0]?.key || '');
+          }}
+        />
+      </div>
     </div>
   );
 }
@@ -185,6 +320,8 @@ export function EquipmentFormModal({
   clients,
   initialEquipment,
   categories,
+  categoryGroups,
+  onCategoryGroupsChange,
   canManageCategories,
   onCategoriesChange,
   onClose,
@@ -435,7 +572,12 @@ export function EquipmentFormModal({
                   ))}
                 </select>
                 {manageCategories && canManageCategories && (
-                  <CategoryManager categories={categories} onChange={onCategoriesChange} />
+                  <CategoryManager
+                    categories={categories}
+                    groups={categoryGroups}
+                    onChange={onCategoriesChange}
+                    onGroupsChange={onCategoryGroupsChange}
+                  />
                 )}
               </div>
 

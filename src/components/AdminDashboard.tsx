@@ -40,9 +40,8 @@ import {
 import { apiRequest } from '../lib/api.ts';
 import {
   AdminUser,
-  CATEGORY_GROUPS,
-  CATEGORY_GROUP_META,
   CategoryGroup,
+  EquipmentCategoryGroup,
   ClientRecord,
   CompanySettings,
   EquipmentCategory,
@@ -57,6 +56,7 @@ import {
   formatHourMeter,
   formatHoursOrNA,
   categoryKey,
+  groupLabel,
 } from '../types.ts';
 import { AppFooter } from './AppFooter.tsx';
 import { EquipmentDetailDrawer } from './EquipmentDetailDrawer.tsx';
@@ -120,6 +120,7 @@ export function AdminDashboard({
   const [interventions, setInterventions] = useState<InterventionRecord[]>([]);
   const [company, setCompany] = useState<CompanySettings | null>(null);
   const [categories, setCategories] = useState<EquipmentCategory[]>([]);
+  const [categoryGroups, setCategoryGroups] = useState<EquipmentCategoryGroup[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [bannerError, setBannerError] = useState('');
@@ -292,12 +293,14 @@ export function AdminDashboard({
         interventions: InterventionRecord[];
         company: CompanySettings | null;
         categories?: EquipmentCategory[];
+        categoryGroups?: EquipmentCategoryGroup[];
       }>('/api/admin/dashboard');
       setEquipment(data.equipment);
       setClients(data.clients);
       setInterventions(data.interventions);
       setCompany(data.company);
       setCategories(data.categories || []);
+      setCategoryGroups(data.categoryGroups || []);
       if (data.company) {
         setCompanyForm(data.company);
       }
@@ -998,9 +1001,9 @@ export function AdminDashboard({
           aria-label="Filtrar por categoría"
         >
           <option value="ALL">CATEGORÍA</option>
-          {CATEGORY_GROUPS.map((g) => (
-            <option key={g} value={g}>
-              {CATEGORY_GROUP_META[g].label}
+          {categoryGroups.map((g) => (
+            <option key={g.key} value={g.key}>
+              {g.name}
             </option>
           ))}
         </select>
@@ -3295,7 +3298,7 @@ export function AdminDashboard({
               <div className="px-5 py-2.5 border-b border-zinc-100">
                 <div className="text-[11px] font-semibold text-zinc-500 mb-1.5">CATEGORÍA</div>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por categoría">
-                  {(['ALL', ...CATEGORY_GROUPS] as const).map((g) => {
+                  {['ALL', ...categoryGroups.map((x) => x.key)].map((g) => {
                     const n = g === 'ALL' ? clientList.length : clientList.filter((e) => e.categoryGroup === g).length;
                     const active = group === g;
                     return (
@@ -3310,7 +3313,7 @@ export function AdminDashboard({
                             : 'bg-white border-zinc-300 text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
-                        {g === 'ALL' ? 'Todas' : CATEGORY_GROUP_META[g].label} ({n})
+                        {g === 'ALL' ? 'Todas' : groupLabel(g, categoryGroups)} ({n})
                       </button>
                     );
                   })}
@@ -3578,6 +3581,8 @@ export function AdminDashboard({
           clients={clients}
           initialEquipment={editingEquipment}
           categories={categories}
+          categoryGroups={categoryGroups}
+          onCategoryGroupsChange={setCategoryGroups}
           canManageCategories={canManage}
           onCategoriesChange={(list) => {
             setCategories(list);

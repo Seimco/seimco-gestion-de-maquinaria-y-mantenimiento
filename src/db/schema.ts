@@ -146,6 +146,14 @@ export const configuracionEmpresa = pgTable('configuracion_empresa', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// 8b. GRUPOS_CATEGORIA: grupos para los filtros (Vehículos, Grúas, ...), administrados por Admin y Manager
+export const gruposCategoria = pgTable('grupos_categoria', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  name: text('name').notNull().unique(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 // 8. CATEGORIAS: catálogo de categorías de equipo (administrado por Admin y Manager)
 export const categorias = pgTable('categorias', {
   id: serial('id').primaryKey(),

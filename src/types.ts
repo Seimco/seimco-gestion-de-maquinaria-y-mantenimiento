@@ -13,16 +13,19 @@ export type WorkType =
 
 export type MaintenanceHealth = 'VIGENTE' | 'PROXIMO' | 'VENCIDO';
 
-/** Groups used by the report and maintenance filters. */
-export type CategoryGroup = 'VEHICULOS' | 'GRUAS' | 'GRUPOS_ELECTROGENOS';
+/** Key of a category group (Vehículos, Grúas, ...): groups are managed by Admin and Manager. */
+export type CategoryGroup = string;
 
-export const CATEGORY_GROUP_META: Record<CategoryGroup, { label: string }> = {
-  VEHICULOS: { label: 'Vehículos' },
-  GRUAS: { label: 'Grúas' },
-  GRUPOS_ELECTROGENOS: { label: 'Grupos electrógenos' },
-};
+/** Group of categories used by the report and maintenance filters. */
+export interface EquipmentCategoryGroup {
+  key: CategoryGroup;
+  name: string;
+}
 
-export const CATEGORY_GROUPS = Object.keys(CATEGORY_GROUP_META) as CategoryGroup[];
+/** Display name of a group key ('—' when it no longer exists). */
+export function groupLabel(key: string | null | undefined, groups: EquipmentCategoryGroup[]): string {
+  return groups.find((g) => g.key === key)?.name || '—';
+}
 
 /** Equipment category, managed by Admin and Manager. */
 export interface EquipmentCategory {
