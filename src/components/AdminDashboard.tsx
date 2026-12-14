@@ -2539,17 +2539,15 @@ export function AdminDashboard({
                       <th className="py-3 px-4 whitespace-nowrap">Código</th>
                       <th className="py-3 px-4">Equipo / Cliente</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Horómetro Actual</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Última Mantención</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Intervalo</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Próximo Horómetro</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Restante / Estado</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Estado Operativo</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Horas Restantes</th>
                       <th className={`py-3 px-4 text-right ${readOnly ? 'hidden' : ''}`}>Mantención</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 text-sm">
                     {maintenanceSortedEquipment.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="py-10 px-4 text-center text-sm text-zinc-500">
+                        <td colSpan={6} className="py-10 px-4 text-center text-sm text-zinc-500">
                           <p>No hay equipos que coincidan con los filtros.</p>
                           <button
                             type="button"
@@ -2576,29 +2574,35 @@ export function AdminDashboard({
                             <div className="text-xs text-zinc-500">{eq.client?.name}</div>
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-xs text-right tabular-nums whitespace-nowrap">
-                            {formatHourMeter(eq.currentHourMeter)} hrs
-                          </td>
-                          <td className="py-3 px-4 font-mono text-xs text-zinc-700 whitespace-nowrap">
-                            {formatDateDisplay(eq.maintenance?.lastMaintenanceDate)} ·{' '}
-                            {formatHourMeter(eq.maintenance?.lastMaintenanceHours)} hrs
-                          </td>
-                          <td className="py-3 px-4 font-mono text-xs text-right tabular-nums whitespace-nowrap">
-                            {formatHourMeter(eq.maintenance?.intervalHours)} hrs
-                          </td>
-                          <td className="py-3 px-4 font-mono font-semibold text-xs text-right tabular-nums whitespace-nowrap">
-                            {formatHourMeter(eq.maintenance?.nextMaintenanceHours)} h
+                            {formatHoursOrNA(eq.currentHourMeter, eq.hasHourMeter !== false, ' hrs')}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             <span
-                              className={`inline-block px-2.5 py-1 text-xs font-semibold border rounded ${health.bgClass} ${health.textClass} ${health.borderClass}`}
+                              className={`inline-flex items-center justify-center text-center leading-tight min-w-[8.5rem] px-2.5 py-1 text-xs font-bold border rounded ${OPERATIONAL_STATUS_META[eq.operationalStatus].bgClass} ${OPERATIONAL_STATUS_META[eq.operationalStatus].textClass} ${OPERATIONAL_STATUS_META[eq.operationalStatus].borderClass}`}
                             >
-                              {health.label} ·{' '}
-                              <span className="font-mono tabular-nums">
-                                {health.remainingHours > 0
-                                  ? `${formatHourMeter(health.remainingHours)} hrs`
-                                  : `-${formatHourMeter(Math.abs(health.remainingHours))} hrs`}
-                              </span>
+                              {OPERATIONAL_STATUS_META[eq.operationalStatus].label}
                             </span>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {health.noHourMeter ? (
+                              <span className="inline-block px-2.5 py-1 text-xs font-semibold border rounded bg-zinc-100 text-zinc-700 border-zinc-300">
+                                N/A · sin horómetro
+                              </span>
+                            ) : (
+                              <span
+                                className={`inline-block px-2.5 py-1 text-xs font-semibold border rounded ${health.bgClass} ${health.textClass} ${health.borderClass}`}
+                              >
+                                {health.label}
+                                {eq.maintenance && (
+                                  <>
+                                    {' · '}
+                                    <span className="font-mono tabular-nums">
+                                      {formatHourMeter(health.remainingHours)} hrs
+                                    </span>
+                                  </>
+                                )}
+                              </span>
+                            )}
                           </td>
                           <td className={`py-3 px-4 text-right whitespace-nowrap ${readOnly ? 'hidden' : ''}`}>
                             <button
