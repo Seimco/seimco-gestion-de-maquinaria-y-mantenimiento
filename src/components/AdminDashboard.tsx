@@ -1449,7 +1449,7 @@ export function AdminDashboard({
 
           {/* KPI Strip */}
           {activeTab === 'equipment' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <button
                 type="button"
                 onClick={() => {
@@ -1464,13 +1464,11 @@ export function AdminDashboard({
                 }`}
                 title="Ver todos los equipos"
               >
-                <div className="text-xs font-medium text-zinc-500">Total de equipos activados</div>
+                <div className="text-xs font-medium text-zinc-500">Equipos registrados</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-zinc-950 mt-1">
                   {kpis.totalEquiposActivados}
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-1">
-                  Equipos registrados y habilitados en la plataforma
-                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">Toda la flota habilitada</div>
               </button>
               <button
                 type="button"
@@ -1485,53 +1483,36 @@ export function AdminDashboard({
                 className={`${KPI_CARD} ${statusFilter === 'OPERATIVO' ? 'border-emerald-400 ring-2 ring-emerald-500/20' : ''}`}
                 title="Ver solo los equipos operativos"
               >
-                <div className="text-xs font-medium text-zinc-500">Equipos operativos</div>
+                <div className="text-xs font-medium text-zinc-500">Operativos</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
                   {kpis.operativos}
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-1">
-                  Actualmente en estado operativo
-                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">En estado operativo</div>
               </button>
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 onClick={() => openMaintenanceWith('PROXIMO')}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    openMaintenanceWith('PROXIMO');
-                  }
-                }}
                 className={KPI_CARD}
                 title="Ver las mantenciones próximas a vencer"
               >
-                <div className="text-xs font-medium text-zinc-500">
-                  Mantenciones próximas a vencer
-                </div>
+                <div className="text-xs font-medium text-zinc-500">Próximos a vencer</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
                   {kpis.proximasAVencer}
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-1">
-                  Según horómetro e intervalo
-                  {kpis.vencidas > 0 && (
-                    <>
-                      {' · '}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openMaintenanceWith('VENCIDO');
-                        }}
-                        className="font-semibold text-red-700 underline underline-offset-2 hover:text-red-800"
-                        title="Ver las mantenciones vencidas"
-                      >
-                        {kpis.vencidas} {kpis.vencidas === 1 ? 'vencida' : 'vencidas'}
-                      </button>
-                    </>
-                  )}
+                <div className="text-[11px] text-zinc-500 mt-1">Mantención cercana</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => openMaintenanceWith('VENCIDO')}
+                className={KPI_CARD}
+                title="Ver las mantenciones vencidas"
+              >
+                <div className="text-xs font-medium text-zinc-500">Vencidos</div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-red-700 mt-1">
+                  {kpis.vencidas}
                 </div>
-              </div>
+                <div className="text-[11px] text-zinc-500 mt-1">Mantención vencida</div>
+              </button>
             </div>
           )}
 
