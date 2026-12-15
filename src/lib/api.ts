@@ -54,7 +54,9 @@ export async function apiRequest<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Error HTTP ${res.status}`);
+    throw Object.assign(new Error((data as { error?: string }).error || `Error HTTP ${res.status}`), {
+      status: res.status,
+    });
   }
   return data as T;
 }

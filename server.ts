@@ -47,7 +47,7 @@ import {
   updateIntervention,
   updateMaintenancePlan,
 } from './src/db/repository.ts';
-import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
+import { hashPassword, passwordVersion, signSessionToken, verifyPassword } from './src/lib/session.ts';
 import { decodeDataUrl, md5, verifyEquipmentPhoto, verifyInterventionPhoto } from './src/lib/photoLinks.ts';
 import {
   AuthRequest,
@@ -55,6 +55,7 @@ import {
   clientScope,
   requireAdminAuth,
   requireAdminRole,
+  renewSessionToken,
   scopedClientIds,
   STAFF_ROLES,
 } from './src/middleware/auth.ts';
@@ -188,6 +189,7 @@ app.post('/api/auth/claim-admin', async (req, res) => {
       email: created.email,
       fullName: created.fullName,
       role: created.role,
+      pv: passwordVersion(created.passwordHash),
     });
 
     return res.status(201).json({
@@ -226,6 +228,7 @@ app.post('/api/auth/login', async (req, res) => {
           email: process.env.ADMIN_EMAIL || 'admin@seimco.local',
           fullName: 'Administrador Maestro',
           role: 'admin',
+          pv: passwordVersion(envPasscode),
         });
         return res.json({
           token,
@@ -257,6 +260,7 @@ app.post('/api/auth/login', async (req, res) => {
       email: user.email,
       fullName: user.fullName,
       role: user.role,
+      pv: passwordVersion(user.passwordHash),
     });
 
     return res.json({
@@ -278,8 +282,9 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+// Also renews the session (30 days from now), so a user who opens the app regularly stays signed in
 app.get('/api/auth/me', requireAdminAuth, (req: AuthRequest, res) => {
-  return res.json({ user: req.adminUser });
+  return res.json({ user: req.adminUser, token: renewSessionToken(req) });
 });
 
 // ---------- Protected Admin Dashboard & Master Data ----------
@@ -1045,8 +1050,11 @@ app.post('/api/auth/change-password', requireAdminAuth, async (req: AuthRequest,
     if (verifyPassword(newPassword, user.passwordHash)) {
       return res.status(400).json({ error: 'La nueva contraseña debe ser distinta de la actual.' });
     }
-    await updateAdminUser(me.id, { passwordHash: hashPassword(newPassword), mustChangePassword: false });
-    return res.json({ ok: true });
+    const passwordHash = hashPassword(newPassword);
+    await updateAdminUser(me.id, { passwordHash, mustChangePassword: false });
+    // Other devices are signed out; this one gets a session for the new password
+    req.sessionPv = passwordVersion(passwordHash);
+    return res.json({ ok: true, token: renewSessionToken(req) });
   } catch (error: any) {
     return res.status(500).json({ error: error.message || 'Error al cambiar la contraseña.' });
   }

@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { KeyRound, LogOut } from 'lucide-react';
-import { apiRequest } from '../lib/api.ts';
+import { apiRequest, setLocalAuthToken } from '../lib/api.ts';
 import { AdminUser } from '../types.ts';
 import { AppFooter } from './AppFooter.tsx';
 
@@ -26,10 +26,11 @@ export function ForcePasswordChange({ user, onDone, onLogout }: ForcePasswordCha
     }
     setSaving(true);
     try {
-      await apiRequest('/api/auth/change-password', {
+      const pwRes = await apiRequest<{ token?: string | null }>('/api/auth/change-password', {
         method: 'POST',
         body: { newPassword: password },
       });
+      if (pwRes.token) setLocalAuthToken(pwRes.token);
       onDone({ ...user, mustChangePassword: false });
     } catch (err: any) {
       setError(err.message || 'No se pudo cambiar la contraseña.');

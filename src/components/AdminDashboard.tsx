@@ -37,7 +37,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api.ts';
+import { apiRequest, setLocalAuthToken } from '../lib/api.ts';
 import {
   AdminUser,
   CategoryGroup,
@@ -968,10 +968,11 @@ export function AdminDashboard({
     }
     setPwSaving(true);
     try {
-      await apiRequest('/api/auth/change-password', {
+      const pwRes = await apiRequest<{ token?: string | null }>('/api/auth/change-password', {
         method: 'POST',
         body: { currentPassword: pwForm.current, newPassword: pwForm.next },
       });
+      if (pwRes.token) setLocalAuthToken(pwRes.token);
       setPwForm({ current: '', next: '', confirm: '' });
       setPwMsg({ ok: true, text: 'Contraseña actualizada.' });
       setTimeout(() => setPwModalOpen(false), 900);

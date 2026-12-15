@@ -12,7 +12,21 @@ export interface SessionPayload {
   email: string;
   fullName: string;
   role: string;
+  /** Password fingerprint: the session ends when the password (or the master passcode) changes. */
+  pv?: string;
   exp: number;
+}
+
+/** Session length; every app opening renews it (sliding), so active users stay signed in. */
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+
+/** Short fingerprint of the stored password hash (or master passcode), signed into the session. */
+export function passwordVersion(secretOrHash?: string | null): string {
+  return crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`pv:${secretOrHash || ''}`)
+    .digest('base64url')
+    .slice(0, 16);
 }
 
 export function hashPassword(password: string): string {
@@ -32,7 +46,7 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
 }
 
-export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlSeconds = 60 * 60 * 12): string {
+export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlSeconds = SESSION_TTL_SECONDS): string {
   const fullPayload: SessionPayload = {
     ...payload,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,

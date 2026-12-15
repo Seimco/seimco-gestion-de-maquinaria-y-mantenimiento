@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { verifySessionToken } from '../lib/session.ts';
+import { passwordVersion, signSessionToken, verifySessionToken } from '../lib/session.ts';
 import { getUserById } from '../db/repository.ts';
 
 export interface AuthUser {
@@ -29,6 +29,22 @@ const MUST_CHANGE_ALLOWED = new Set(['/api/auth/me', '/api/auth/change-password'
 
 export interface AuthRequest extends Request {
   adminUser?: AuthUser;
+  /** Password fingerprint of the signed-in user, used to issue renewed sessions. */
+  sessionPv?: string;
+}
+
+/** New session token (full lifetime) for the signed-in user. */
+export function renewSessionToken(req: AuthRequest): string | null {
+  const u = req.adminUser;
+  if (!u) return null;
+  return signSessionToken({
+    userId: u.id,
+    username: u.username,
+    email: u.email,
+    fullName: u.fullName,
+    role: u.role,
+    pv: req.sessionPv,
+  });
 }
 
 export const requireAdminAuth = async (
@@ -54,7 +70,12 @@ export const requireAdminAuth = async (
     }
     try {
       if (payload.userId === 0) {
-        // Environment passcode fallback admin
+        // Environment passcode fallback admin: changing ADMIN_PASSCODE ends its sessions
+        const masterPv = passwordVersion(process.env.ADMIN_PASSCODE?.trim());
+        if (payload.pv && payload.pv !== masterPv) {
+          return res.status(401).json({ error: 'La contraseña cambió. Vuelva a iniciar sesión.' });
+        }
+        req.sessionPv = masterPv;
         req.adminUser = {
           id: 0,
           uid: 'env-admin',
@@ -69,6 +90,12 @@ export const requireAdminAuth = async (
       if (!dbUser || !dbUser.isActive || !STAFF_ROLES.includes(dbUser.role)) {
         return res.status(403).json({ error: 'Usuario inactivo o sin permisos.' });
       }
+      // Sessions signed before a password change are no longer valid (older tokens without pv: until they expire)
+      const pv = passwordVersion(dbUser.passwordHash);
+      if (payload.pv && payload.pv !== pv) {
+        return res.status(401).json({ error: 'La contraseña cambió. Vuelva a iniciar sesión.' });
+      }
+      req.sessionPv = pv;
       req.adminUser = {
         id: dbUser.id,
         uid: dbUser.uid,
